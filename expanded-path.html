@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>THE PATH EXPANDED</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+        }
+        body {
+            background: #000;
+            font-family: 'Courier New', monospace;
+            cursor: none;
+        }
+        canvas {
+            display: block;
+        }
+        #message {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #fff;
+            font-size: 28px;
+            text-align: center;
+            text-shadow: 0 0 30px currentColor;
+            z-index: 999;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 1.5s;
+            max-width: 700px;
+            line-height: 1.8;
+            padding: 60px;
+        }
+    </style>
+</head>
+<body>
+    <div id="message"></div>
+    <canvas id="canvas"></canvas>
+    <script>
+        /*
+        ====================================
+        AUDIO SETTINGS - EDIT THESE!
+        ====================================
+
+        MASTER VOLUME:
+        - masterGain.gain.value = 0.2 (range: 0.0 to 1.0)
+
+        AMBIENT DRONES (constant background hum):
+        - drone1.frequency.value = 90 (Hz - lower = deeper)
+        - drone2.frequency.value = 135 (Hz - harmonic fifth above)
+        - drone1.type = 'sine' (options: 'sine', 'square', 'sawtooth', 'triangle')
+        - droneGain.gain.value = 0.12 (volume of drones)
+
+        DELAY/REVERB:
+        - delay.delayTime.value = 0.5 (seconds - how long echo takes)
+        - delayGain.gain.value = 0.4 (volume of echo)
+
+        TONE FUNCTION USAGE:
+        playTone(frequency, duration, waveform, volume)
+        - frequency: Hz (higher = higher pitch)
+        - duration: seconds
+        - waveform: 'sine', 'square', 'sawtooth', 'triangle'
+        - volume: 0.0 to 1.0
+
+        EXAMPLES:
+        playTone(220, 1.5, 'sine', 0.15) - soft pure tone
+        playTone(880, 0.5, 'square', 0.2) - harsh high beep
+        playTone(110, 3, 'sawtooth', 0.1) - deep buzzy drone
+        */
+
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const messageDiv = document.getElementById('message');
+
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        let time = 0;
+        let player = { x: -2000, y: -2000, speed: 4 };
+        let keys = {};
+        let particles = [];
+        let pathLights = [];
+        let floatingOrbs = [];
+        let voidRifts = [];
+        let crystals = [];
+        let stage = 0;
+        let destinationReached = false;
+
+        const destination = { x: 2500, y: 2500 };
+
+        // ========== AUDIO SETUP ==========
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        // Master volume control
+        let masterGain = audioCtx.createGain();
+        masterGain.gain.value = 0.2; // EDIT: Overall volume
+        masterGain.connect(audioCtx.destination);
+
+        // Ambient drones (constant background)
+        let drone1 = audioCtx.createOscillator();
+        let drone2 = audioCtx.createOscillator();
+        let droneGain = audioCtx.createGain();
+
+        drone1.type = 'sine'; // EDIT: 'sine', 'square', 'sawtooth', 'triangle'
+        drone2.type = 'sine';
+        drone1.frequency.value = 90; // EDIT: Base frequency (Hz)
+        drone2.frequency.value = 135; // EDIT: Harmonic frequency
+        droneGain.gain.value = 0.12; // EDIT: Drone volume
+
+        drone1.connect(droneGain);
+        drone2.connect(droneGain);
+        droneGain.connect(masterGain);
+
+        // Delay/reverb effect
+        let delay = audioCtx.createDelay();
+        let delayGain = audioCtx.createGain();
+        delay.delayTime.value = 0.5; // EDIT: Echo delay time (seconds)
+        delayGain.gain.value = 0.4; // EDIT: Echo volume
+        delay.connect(delayGain);
+        delayGain.connect(delay);
+        delayGain.connect(masterGain);
+
+        let audioStarted = false;
+
+        function startAudio() {
+            if (!audioStarted) {
+                drone1.start();
+                drone2.start();
+                audioStarted = true;
+            }
+        }
+
+        // Play individual tones
+        function playTone(freq, duration, type = 'sine', vol = 0.15) {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.value = freq;
+            gain.gain.value = vol;
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(delay);
+            gain.connect(masterGain);
+            osc.start();
+            osc.stop(audioCtx.currentTime + duration);
+        }
+
+        // ========== STORY MESSAGES ==========
+        const messages = [
+            { text: "You wake in darkness.\n\nA pull in the distance.\n\nSomething calls you forward.", color: "hsl(180, 80%, 70%)" },
+            { text: "The lights guide the way.\n\nFollow them.", color: "hsl(200, 80%, 70%)" },
+            { text: "You pass through the first threshold.\n\nThe forgotten realm watches.", color: "hsl(240, 80%, 70%)" },
+            { text: "Deeper now.\n\nThe path remembers all who walked it.", color: "hsl(280, 80%, 70%)" },
+            { text: "The void opens.\n\nYou are halfway there.", color: "hsl(320, 80%, 70%)" },
+            { text: "The air thickens with power.\n\nYou feel the pull stronger now.", color: "hsl(350, 80%, 70%)" },
+            { text: "Reality bends.\n\nThe destination is close.", color: "hsl(40, 80%, 70%)" },
+            { text: "You have arrived.\n\n\n\nThis is where everything begins.", color: "hsl(0, 0%, 100%)" }
+        ];
+
+        function showMessage(index) {
+            if (index >= messages.length) return;
+            const msg = messages[index];
+            messageDiv.textContent = msg.text;
+            messageDiv.style.color = msg.color;
+            messageDiv.style.opacity = '1';
+
+            // EDIT: Message arrival sound
+            playTone(220 + index * 55, 2, 'triangle', 0.2);
+
+            setTimeout(() => {
+                messageDiv.style.opacity = '0';
+            }, 5000);
+        }
+
+        // ========== PARTICLE SYSTEM ==========
+        class Particle {
+            constructor(x, y, vx, vy, hue, size = 2) {
+                this.x = x;
+                this.y = y;
+                this.vx = vx;
+                this.vy = vy;
+                this.hue = hue;
+                this.size = size;
+                this.life = Math.random() * 100 + 50;
+                this.maxLife = this.life;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vx *= 0.98;
+                this.vy *= 0.98;
+                this.life--;
+            }
+
+            draw(offsetX, offsetY) {
+                const alpha = this.life / this.maxLife;
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+                ctx.globalAlpha = alpha;
+                const gradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, this.size * 3);
+                gradient.addColorStop(0, `hsl(${this.hue}, 100%, 70%)`);
+                gradient.addColorStop(1, `hsla(${this.hue}, 100%, 50%, 0)`);
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, this.size * 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        // ========== PATH LIGHTS ==========
+        class PathLight {
+            constructor(x, y, index) {
+                this.x = x;
+                this.y = y;
+                this.index = index;
+                this.hue = 180 + index * 12;
+                this.baseY = y;
+                this.discovered = false;
+            }
+
+            update() {
+                this.y = this.baseY + Math.sin(time * 2 + this.index) * 20;
+
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+
+                if (dist < 150 && !this.discovered) {
+                    this.discovered = true;
+
+                    // EDIT: Light discovery sound
+                    playTone(440 + this.index * 110, 1.5, 'sine', 0.15);
+
+                    // Spawn particles
+                    for (let i = 0; i < 30; i++) {
+                        const angle = (i / 30) * Math.PI * 2;
+                        const speed = Math.random() * 3 + 2;
+                        particles.push(new Particle(
+                            this.x, this.y,
+                            Math.cos(angle) * speed,
+                            Math.sin(angle) * speed,
+                            this.hue,
+                            4
+                        ));
+                    }
+                }
+
+                // Trail particles
+                if (this.discovered && Math.random() < 0.15) {
+                    const nextLight = pathLights[this.index + 1];
+                    const target = nextLight || destination;
+                    const angle = Math.atan2(target.y - this.y, target.x - this.x);
+
+                    particles.push(new Particle(
+                        this.x, this.y,
+                        Math.cos(angle) * 2,
+                        Math.sin(angle) * 2,
+                        this.hue,
+                        3
+                    ));
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                const pulse = Math.sin(time * 3 + this.index) * 0.3 + 1;
+                const brightness = this.discovered ? 1 : 0.5;
+
+                ctx.save();
+
+                // Beam upward
+                const gradient = ctx.createLinearGradient(screenX, screenY, screenX, 0);
+                gradient.addColorStop(0, `hsla(${this.hue}, 100%, 70%, ${0.3 * brightness})`);
+                gradient.addColorStop(1, `hsla(${this.hue}, 100%, 50%, 0)`);
+                ctx.fillStyle = gradient;
+                ctx.fillRect(screenX - 10, 0, 20, screenY);
+
+                // Glow rings
+                for (let i = 3; i > 0; i--) {
+                    const ringGradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, 40 * i * pulse);
+                    ringGradient.addColorStop(0, `hsla(${this.hue}, 100%, 70%, ${0.3 * brightness / i})`);
+                    ringGradient.addColorStop(1, `hsla(${this.hue}, 100%, 50%, 0)`);
+                    ctx.fillStyle = ringGradient;
+                    ctx.beginPath();
+                    ctx.arc(screenX, screenY, 40 * i * pulse, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // Core
+                ctx.shadowBlur = 40 * brightness;
+                ctx.shadowColor = `hsl(${this.hue}, 100%, 70%)`;
+                ctx.fillStyle = `hsl(${this.hue}, 100%, ${50 + 30 * brightness}%)`;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, 15 * pulse, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.shadowBlur = 0;
+                ctx.restore();
+            }
+        }
+
+        // ========== FLOATING ORBS ==========
+        class FloatingOrb {
+            constructor(x, y) {
+                this.baseX = x;
+                this.baseY = y;
+                this.x = x;
+                this.y = y;
+                this.hue = Math.random() * 360;
+                this.size = Math.random() * 15 + 15;
+                this.offset = Math.random() * Math.PI * 2;
+                this.soundPlayed = false;
+            }
+
+            update() {
+                this.x = this.baseX + Math.cos(time + this.offset) * 40;
+                this.y = this.baseY + Math.sin(time * 0.7 + this.offset) * 40;
+                this.hue = (this.hue + 0.5) % 360;
+
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+                if (dist < 100 && !this.soundPlayed && Math.random() < 0.02) {
+                    this.soundPlayed = true;
+
+                    // EDIT: Orb proximity sound
+                    playTone(330 + Math.random() * 220, 1, 'triangle', 0.1);
+
+                    setTimeout(() => this.soundPlayed = false, 3000);
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+
+                const gradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, this.size);
+                gradient.addColorStop(0, `hsla(${this.hue}, 100%, 80%, 0.8)`);
+                gradient.addColorStop(0.6, `hsla(${this.hue}, 100%, 60%, 0.5)`);
+                gradient.addColorStop(1, `hsla(${this.hue}, 100%, 40%, 0)`);
+
+                ctx.shadowBlur = 30;
+                ctx.shadowColor = `hsl(${this.hue}, 100%, 60%)`;
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, this.size, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.restore();
+            }
+        }
+
+        // ========== VOID RIFTS ==========
+        class VoidRift {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.size = 0;
+                this.maxSize = 120;
+                this.active = false;
+                this.soundPlayed = false;
+            }
+
+            update() {
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+
+                if (dist < 300 && !this.active) {
+                    this.active = true;
+
+                    if (!this.soundPlayed) {
+                        // EDIT: Void rift sound
+                        playTone(55, 4, 'sawtooth', 0.12);
+                        this.soundPlayed = true;
+                    }
+                }
+
+                if (this.active) {
+                    this.size = Math.min(this.size + 1.5, this.maxSize);
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                if (this.size === 0) return;
+
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+
+                const gradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, this.size);
+                gradient.addColorStop(0, '#000');
+                gradient.addColorStop(0.6, 'rgba(0, 0, 0, 0.9)');
+                gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, this.size, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.strokeStyle = `hsl(${(time * 100) % 360}, 100%, 50%)`;
+                ctx.lineWidth = 2;
+                ctx.shadowBlur = 20;
+                ctx.shadowColor = `hsl(${(time * 100) % 360}, 100%, 50%)`;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, this.size * 0.8, 0, Math.PI * 2);
+                ctx.stroke();
+
+                ctx.restore();
+            }
+        }
+
+        // ========== CRYSTALS ==========
+        class Crystal {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.height = Math.random() * 50 + 40;
+                this.hue = Math.random() * 360;
+                this.pulseOffset = Math.random() * Math.PI * 2;
+                this.soundPlayed = false;
+            }
+
+            update() {
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+                if (dist < 120 && !this.soundPlayed && Math.random() < 0.03) {
+                    this.soundPlayed = true;
+
+                    // EDIT: Crystal chime sound
+                    playTone(880 + Math.random() * 440, 0.8, 'square', 0.08);
+
+                    setTimeout(() => this.soundPlayed = false, 2000);
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                const pulse = Math.sin(time * 2 + this.pulseOffset) * 0.2 + 1;
+
+                ctx.save();
+                ctx.translate(screenX, screenY);
+
+                ctx.shadowBlur = 25 * pulse;
+                ctx.shadowColor = `hsl(${this.hue}, 100%, 60%)`;
+
+                const gradient = ctx.createLinearGradient(0, -this.height, 0, 0);
+                gradient.addColorStop(0, `hsl(${this.hue}, 100%, 80%)`);
+                gradient.addColorStop(1, `hsl(${(this.hue + 60) % 360}, 100%, 40%)`);
+
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.moveTo(0, -this.height * pulse);
+                ctx.lineTo(-12, 0);
+                ctx.lineTo(12, 0);
+                ctx.closePath();
+                ctx.fill();
+
+                ctx.strokeStyle = `hsl(${this.hue}, 100%, 90%)`;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                ctx.restore();
+            }
+        }
+
+        // ========== DESTINATION ==========
+        class Destination {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.size = 0;
+                this.maxSize = 250;
+                this.active = false;
+                this.rings = [];
+
+                for (let i = 0; i < 16; i++) {
+                    this.rings.push({
+                        radius: 60 + i * 25,
+                        speed: 0.4 + i * 0.08,
+                        offset: Math.random() * Math.PI * 2
+                    });
+                }
+            }
+
+            update() {
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+
+                if (dist < 700 && !this.active) {
+                    this.active = true;
+                    showMessage(6);
+                }
+
+                if (this.active && this.size < this.maxSize) {
+                    this.size += 2.5;
+                }
+
+                if (dist < 120 && !destinationReached) {
+                    destinationReached = true;
+                    showMessage(7);
+
+                    // EDIT: Destination arrival sound (layered tones)
+                    playTone(110, 6, 'triangle', 0.22);
+                    playTone(165, 6, 'sine', 0.22);
+                    playTone(220, 6, 'sine', 0.22);
+                    playTone(330, 6, 'triangle', 0.15);
+
+                    // Massive explosion
+                    for (let i = 0; i < 300; i++) {
+                        const angle = (i / 300) * Math.PI * 2;
+                        const speed = Math.random() * 10 + 5;
+                        particles.push(new Particle(
+                            this.x, this.y,
+                            Math.cos(angle) * speed,
+                            Math.sin(angle) * speed,
+                            Math.random() * 360,
+                            Math.random() * 8 + 3
+                        ));
+                    }
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                if (!this.active) return;
+
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+
+                // Rotating rings
+                this.rings.forEach(ring => {
+                    ctx.save();
+                    ctx.translate(screenX, screenY);
+                    ctx.rotate(time * ring.speed + ring.offset);
+
+                    const hue = (time * 50 + ring.radius) % 360;
+                    ctx.strokeStyle = `hsl(${hue}, 100%, 60%)`;
+                    ctx.lineWidth = 4;
+                    ctx.shadowBlur = 20;
+                    ctx.shadowColor = `hsl(${hue}, 100%, 60%)`;
+
+                    ctx.beginPath();
+                    ctx.arc(0, 0, ring.radius * (this.size / this.maxSize), 0, Math.PI * 2);
+                    ctx.stroke();
+
+                    ctx.restore();
+                });
+
+                // Center vortex
+                const vortexGradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, this.size);
+                vortexGradient.addColorStop(0, `hsla(${(time * 100) % 360}, 100%, 95%, 0.95)`);
+                vortexGradient.addColorStop(0.4, `hsla(${(time * 100 + 120) % 360}, 100%, 75%, 0.7)`);
+                vortexGradient.addColorStop(0.8, `hsla(${(time * 100 + 240) % 360}, 100%, 55%, 0.3)`);
+                vortexGradient.addColorStop(1, `hsla(${(time * 100) % 360}, 100%, 40%, 0)`);
+
+                ctx.fillStyle = vortexGradient;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, this.size, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Pulsing core
+                const pulse = Math.sin(time * 5) * 0.4 + 1;
+                ctx.shadowBlur = 80;
+                ctx.shadowColor = `hsl(${(time * 100) % 360}, 100%, 90%)`;
+                ctx.fillStyle = '#fff';
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, 35 * pulse, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.shadowBlur = 0;
+                ctx.restore();
+            }
+        }
+
+        let destinationObj = new Destination(destination.x, destination.y);
+
+        // ========== WORLD GENERATION ==========
+        function createPath() {
+            const numLights = 20; // More lights for longer journey
+            const pathPoints = [];
+
+            for (let i = 0; i <= numLights; i++) {
+                const t = i / numLights;
+                const x = player.x + (destination.x - player.x) * t;
+                const y = player.y + (destination.y - player.y) * t;
+                const curve = Math.sin(t * Math.PI * 4) * 500;
+                const noise = (Math.random() - 0.5) * 250;
+
+                pathPoints.push({ x: x + curve + noise, y: y - curve + noise });
+            }
+
+            pathPoints.forEach((point, i) => {
+                if (i < pathPoints.length - 1) {
+                    pathLights.push(new PathLight(point.x, point.y, i));
+                }
+            });
+        }
+
+        function populateWorld() {
+            // Floating orbs
+            for (let i = 0; i < 25; i++) {
+                floatingOrbs.push(new FloatingOrb(
+                    player.x + (Math.random() - 0.5) * 4000,
+                    player.y + (Math.random() - 0.5) * 4000
+                ));
+            }
+
+            // Void rifts
+            for (let i = 0; i < 6; i++) {
+                voidRifts.push(new VoidRift(
+                    player.x + (Math.random() - 0.5) * 4000,
+                    player.y + (Math.random() - 0.5) * 4000
+                ));
+            }
+
+            // Crystals
+            for (let i = 0; i < 35; i++) {
+                crystals.push(new Crystal(
+                    player.x + (Math.random() - 0.5) * 5000,
+                    player.y + (Math.random() - 0.5) * 5000
+                ));
+            }
+        }
+
+        // ========== STAGE PROGRESSION ==========
+        function checkStageProgress() {
+            const dist = Math.hypot(destination.x - player.x, destination.y - player.y);
+
+            if (stage === 0.5 && dist < 3800) {
+                stage = 1;
+                showMessage(1);
+            } else if (stage === 1 && dist < 3200) {
+                stage = 2;
+                showMessage(2);
+            } else if (stage === 2 && dist < 2400) {
+                stage = 3;
+                showMessage(3);
+            } else if (stage === 3 && dist < 1600) {
+                stage = 4;
+                showMessage(4);
+            } else if (stage === 4 && dist < 1000) {
+                stage = 5;
+                showMessage(5);
+            }
+        }
+
+        // ========== INPUT ==========
+        window.addEventListener('keydown', (e) => {
+            keys[e.key.toLowerCase()] = true;
+            startAudio();
+
+            if (stage === 0) {
+                showMessage(0);
+                stage = 0.5;
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            keys[e.key.toLowerCase()] = false;
+        });
+
+        // ========== PLAYER ==========
+        function updatePlayer() {
+            if (keys['w']) player.y -= player.speed;
+            if (keys['s']) player.y += player.speed;
+            if (keys['a']) player.x -= player.speed;
+            if (keys['d']) player.x += player.speed;
+
+            if ((keys['w'] || keys['s'] || keys['a'] || keys['d']) && Math.random() < 0.25) {
+                particles.push(new Particle(
+                    player.x + (Math.random() - 0.5) * 30,
+                    player.y + (Math.random() - 0.5) * 30,
+                    (Math.random() - 0.5),
+                    (Math.random() - 0.5),
+                    (time * 50) % 360,
+                    2
+                ));
+            }
+        }
+
+        // ========== RENDERING ==========
+        function drawBackground() {
+            const dist = Math.hypot(destination.x - player.x, destination.y - player.y);
+            const closeness = Math.max(0, 1 - dist / 5000);
+
+            const bgHue = 200 + closeness * 160;
+            const bgSat = 20 + closeness * 70;
+            const bgLight = 3 + closeness * 12;
+
+            const gradient = ctx.createRadialGradient(
+                canvas.width / 2 + Math.sin(time * 0.3) * 100,
+                canvas.height / 2 + Math.cos(time * 0.2) * 100,
+                0,
+                canvas.width / 2,
+                canvas.height / 2,
+                canvas.width / 2
+            );
+            gradient.addColorStop(0, `hsla(${bgHue}, ${bgSat}%, ${bgLight}%, 0.04)`);
+            gradient.addColorStop(1, 'rgba(0, 0, 0, 0.04)');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Grid
+            ctx.strokeStyle = `hsla(${(time * 20 + bgHue) % 360}, 40%, 40%, ${0.06 + closeness * 0.12})`;
+            ctx.lineWidth = 1;
+            const gridSize = 120;
+            const offsetX = player.x % gridSize;
+            const offsetY = player.y % gridSize;
+
+            for (let x = -offsetX; x < canvas.width; x += gridSize) {
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, canvas.height);
+                ctx.stroke();
+            }
+
+            for (let y = -offsetY; y < canvas.height; y += gridSize) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(canvas.width, y);
+                ctx.stroke();
+            }
+        }
+
+        function drawPlayer() {
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+
+            for (let i = 3; i > 0; i--) {
+                const hue = (time * 100 + i * 40) % 360;
+                const gradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, 25 * i);
+                gradient.addColorStop(0, `hsla(${hue}, 100%, 70%, ${0.25 / i})`);
+                gradient.addColorStop(1, `hsla(${hue}, 100%, 50%, 0)`);
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(centerX, centerY, 25 * i, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            ctx.shadowBlur = 40;
+            ctx.shadowColor = `hsl(${(time * 100) % 360}, 100%, 70%)`;
+            ctx.fillStyle = `hsl(${(time * 100) % 360}, 100%, 90%)`;
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, 12, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+        }
+
+        // ========== MAIN LOOP ==========
+        function animate() {
+            time += 0.04;
+
+            // EDIT: Dynamic drone frequencies based on proximity to destination
+            if (audioStarted) {
+                const dist = Math.hypot(destination.x - player.x, destination.y - player.y);
+                const closeness = Math.max(0, 1 - dist / 5000);
+
+                drone1.frequency.value = 90 + Math.sin(time * 0.3) * 15 + closeness * 60;
+                drone2.frequency.value = 135 + Math.cos(time * 0.2) * 20 + closeness * 90;
+            }
+
+            drawBackground();
+            updatePlayer();
+            checkStageProgress();
+
+            // Update and draw particles
+            particles = particles.filter(p => p.life > 0);
+            particles.forEach(p => {
+                p.update();
+                p.draw(player.x, player.y);
+            });
+
+            // Update and draw world entities
+            crystals.forEach(c => {
+                c.update();
+                c.draw(player.x, player.y);
+            });
+
+            voidRifts.forEach(v => {
+                v.update();
+                v.draw(player.x, player.y);
+            });
+
+            floatingOrbs.forEach(o => {
+                o.update();
+                o.draw(player.x, player.y);
+            });
+
+            pathLights.forEach(light => {
+                light.update();
+                light.draw(player.x, player.y);
+            });
+
+            destinationObj.update();
+            destinationObj.draw(player.x, player.y);
+
+            drawPlayer();
+
+            requestAnimationFrame(animate);
+        }
+
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+
+        // ========== START ==========
+        createPath();
+        populateWorld();
+        animate();
+    </script>
+</body>
+</html>

@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Trippy Maze</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            overflow: hidden;
+            font-family: 'Courier New', monospace;
+            background: #000;
+        }
+
+        #gameCanvas {
+            display: block;
+            margin: 0 auto;
+            background: radial-gradient(circle, #1a0033, #000);
+        }
+
+        #info {
+            position: absolute;
+            top: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #fff;
+            text-align: center;
+            font-size: 28px;
+            font-weight: bold;
+            text-shadow: 0 0 10px #ff00ff, 0 0 20px #00ffff;
+            z-index: 10;
+        }
+
+        #victory {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #fff;
+            text-align: center;
+            font-size: 64px;
+            text-shadow: 0 0 20px #ff00ff, 0 0 40px #00ffff, 0 0 60px #ffff00;
+            display: none;
+            z-index: 20;
+            animation: rainbow 2s infinite, pulse 1s infinite;
+        }
+
+        @keyframes rainbow {
+            0% { filter: hue-rotate(0deg); }
+            100% { filter: hue-rotate(360deg); }
+        }
+
+        @keyframes pulse {
+            0%, 100% { transform: translate(-50%, -50%) scale(1); }
+            50% { transform: translate(-50%, -50%) scale(1.1); }
+        }
+    </style>
+</head>
+<body>
+    <div id="info">WASD or ARROWS to move | Press H for hint path<br>Get to the rainbow exit!</div>
+    <div id="victory">YOU WIN!!! 🎉<br><span style="font-size: 32px;">Press R for new maze</span></div>
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const info = document.getElementById('info');
+        const victory = document.getElementById('victory');
+
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        // Maze parameters - SMALL AND EASY
+        const cellSize = 100; // BIG cells for easy play
+        const cols = 10; // Fixed small size
+        const rows = 7;
+
+        // Player
+        let player = {
+            x: 0,
+            y: 0,
+            size: cellSize * 0.7,
+            hue: 0
+        };
+
+        // Exit
+        let exit = {
+            x: cols - 1,
+            y: rows - 1
+        };
+
+        let maze = [];
+        let time = 0;
+        let showHint = false;
+        let solutionPath = [];
+
+        class Cell {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.walls = { top: true, right: true, bottom: true, left: true };
+                this.visited = false;
+            }
+
+            getNeighbors() {
+                const neighbors = [];
+                const { x, y } = this;
+
+                if (y > 0) neighbors.push(maze[x][y - 1]);
+                if (x < cols - 1) neighbors.push(maze[x + 1][y]);
+                if (y < rows - 1) neighbors.push(maze[x][y + 1]);
+                if (x > 0) neighbors.push(maze[x - 1][y]);
+
+                return neighbors.filter(n => !n.visited);
+            }
+        }
+
+        function initMaze() {
+            maze = [];
+            for (let x = 0; x < cols; x++) {
+                maze[x] = [];
+                for (let y = 0; y < rows; y++) {
+                    maze[x][y] = new Cell(x, y);
+                }
+            }
+
+            let current = maze[0][0];
+            current.visited = true;
+            let stack = [current];
+
+            while (stack.length > 0) {
+                const neighbors = current.getNeighbors();
+
+                if (neighbors.length > 0) {
+                    const next = neighbors[Math.floor(Math.random() * neighbors.length)];
+
+                    const dx = current.x - next.x;
+                    const dy = current.y - next.y;
+
+                    if (dx === 1) {
+                        current.walls.left = false;
+                        next.walls.right = false;
+                    } else if (dx === -1) {
+                        current.walls.right = false;
+                        next.walls.left = false;
+                    }
+
+                    if (dy === 1) {
+                        current.walls.top = false;
+                        next.walls.bottom = false;
+                    } else if (dy === -1) {
+                        current.walls.bottom = false;
+                        next.walls.top = false;
+                    }
+
+                    next.visited = true;
+                    stack.push(next);
+                    current = next;
+                } else {
+                    current = stack.pop();
+                }
+            }
+
+            // Find solution path using BFS
+            findSolution();
+        }
+
+        function findSolution() {
+            // BFS to find path from start to exit
+            const queue = [[0, 0, []]];
+            const visited = new Set();
+            visited.add('0,0');
+
+            while (queue.length > 0) {
+                const [x, y, path] = queue.shift();
+                const newPath = [...path, {x, y}];
+
+                if (x === exit.x && y === exit.y) {
+                    solutionPath = newPath;
+                    return;
+                }
+
+                const cell = maze[x][y];
+
+                // Check all four directions
+                if (!cell.walls.top && y > 0 && !visited.has(`${x},${y-1}`)) {
+                    visited.add(`${x},${y-1}`);
+                    queue.push([x, y-1, newPath]);
+                }
+                if (!cell.walls.bottom && y < rows-1 && !visited.has(`${x},${y+1}`)) {
+                    visited.add(`${x},${y+1}`);
+                    queue.push([x, y+1, newPath]);
+                }
+                if (!cell.walls.left && x > 0 && !visited.has(`${x-1},${y}`)) {
+                    visited.add(`${x-1},${y}`);
+                    queue.push([x-1, y, newPath]);
+                }
+                if (!cell.walls.right && x < cols-1 && !visited.has(`${x+1},${y}`)) {
+                    visited.add(`${x+1},${y}`);
+                    queue.push([x+1, y, newPath]);
+                }
+            }
+        }
+
+        // Simple input
+        const keys = {};
+        window.addEventListener('keydown', (e) => {
+            keys[e.key.toLowerCase()] = true;
+            if (e.key.toLowerCase() === 'r' && victory.style.display === 'block') {
+                resetGame();
+            }
+            if (e.key.toLowerCase() === 'h') {
+                showHint = !showHint;
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            keys[e.key.toLowerCase()] = false;
+        });
+
+        function movePlayer() {
+            const cellX = Math.floor(player.x);
+            const cellY = Math.floor(player.y);
+            const cell = maze[cellX][cellY];
+
+            // INSTANT movement - no smooth scrolling, just jump
+            if (keys['w'] || keys['arrowup']) {
+                if (!cell.walls.top && player.y > 0) {
+                    player.y--;
+                    keys['w'] = false;
+                    keys['arrowup'] = false;
+                }
+            }
+            if (keys['s'] || keys['arrowdown']) {
+                if (!cell.walls.bottom && player.y < rows - 1) {
+                    player.y++;
+                    keys['s'] = false;
+                    keys['arrowdown'] = false;
+                }
+            }
+            if (keys['a'] || keys['arrowleft']) {
+                if (!cell.walls.left && player.x > 0) {
+                    player.x--;
+                    keys['a'] = false;
+                    keys['arrowleft'] = false;
+                }
+            }
+            if (keys['d'] || keys['arrowright']) {
+                if (!cell.walls.right && player.x < cols - 1) {
+                    player.x++;
+                    keys['d'] = false;
+                    keys['arrowright'] = false;
+                }
+            }
+
+            // Check win
+            if (player.x === exit.x && player.y === exit.y) {
+                victory.style.display = 'block';
+            }
+        }
+
+        function draw() {
+            time += 0.02;
+
+            // Trippy moving background
+            const gradient = ctx.createRadialGradient(
+                canvas.width / 2 + Math.sin(time) * 200,
+                canvas.height / 2 + Math.cos(time) * 200,
+                0,
+                canvas.width / 2,
+                canvas.height / 2,
+                canvas.width
+            );
+            gradient.addColorStop(0, `hsl(${(time * 50) % 360}, 80%, 15%)`);
+            gradient.addColorStop(0.5, `hsl(${(time * 50 + 120) % 360}, 80%, 10%)`);
+            gradient.addColorStop(1, '#000');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Draw maze with THICK BRIGHT walls
+            for (let x = 0; x < cols; x++) {
+                for (let y = 0; y < rows; y++) {
+                    const cell = maze[x][y];
+                    const px = x * cellSize;
+                    const py = y * cellSize;
+
+                    const hue = (x * 15 + y * 15 + time * 50) % 360;
+
+                    ctx.strokeStyle = `hsl(${hue}, 100%, 60%)`;
+                    ctx.lineWidth = 6; // THICK walls
+                    ctx.shadowBlur = 20;
+                    ctx.shadowColor = `hsl(${hue}, 100%, 60%)`;
+
+                    ctx.beginPath();
+                    if (cell.walls.top) {
+                        ctx.moveTo(px, py);
+                        ctx.lineTo(px + cellSize, py);
+                    }
+                    if (cell.walls.right) {
+                        ctx.moveTo(px + cellSize, py);
+                        ctx.lineTo(px + cellSize, py + cellSize);
+                    }
+                    if (cell.walls.bottom) {
+                        ctx.moveTo(px + cellSize, py + cellSize);
+                        ctx.lineTo(px, py + cellSize);
+                    }
+                    if (cell.walls.left) {
+                        ctx.moveTo(px, py + cellSize);
+                        ctx.lineTo(px, py);
+                    }
+                    ctx.stroke();
+                }
+            }
+
+            // Draw solution path if hint is on
+            if (showHint && solutionPath.length > 0) {
+                ctx.strokeStyle = `hsla(${(time * 100) % 360}, 100%, 70%, 0.6)`;
+                ctx.lineWidth = 8;
+                ctx.shadowBlur = 25;
+                ctx.shadowColor = `hsl(${(time * 100) % 360}, 100%, 70%)`;
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+
+                ctx.beginPath();
+                for (let i = 0; i < solutionPath.length; i++) {
+                    const px = solutionPath[i].x * cellSize + cellSize / 2;
+                    const py = solutionPath[i].y * cellSize + cellSize / 2;
+                    if (i === 0) {
+                        ctx.moveTo(px, py);
+                    } else {
+                        ctx.lineTo(px, py);
+                    }
+                }
+                ctx.stroke();
+                ctx.shadowBlur = 0;
+            }
+
+            // Draw HUGE rainbow exit
+            const exitX = exit.x * cellSize + cellSize / 2;
+            const exitY = exit.y * cellSize + cellSize / 2;
+
+            for (let i = 3; i > 0; i--) {
+                const exitGradient = ctx.createRadialGradient(exitX, exitY, 0, exitX, exitY, cellSize * 0.5 * i);
+                exitGradient.addColorStop(0, `hsla(${(time * 100 + i * 30) % 360}, 100%, 70%, 0.8)`);
+                exitGradient.addColorStop(1, `hsla(${(time * 100 + i * 30 + 120) % 360}, 100%, 50%, 0.3)`);
+
+                ctx.fillStyle = exitGradient;
+                ctx.shadowBlur = 40;
+                ctx.shadowColor = `hsl(${(time * 100) % 360}, 100%, 70%)`;
+                ctx.beginPath();
+                ctx.arc(exitX, exitY, cellSize * 0.5 * i + Math.sin(time * 3) * 8, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Draw HUGE player
+            const playerX = player.x * cellSize + cellSize / 2;
+            const playerY = player.y * cellSize + cellSize / 2;
+            player.hue = (player.hue + 3) % 360;
+
+            // Multiple glowing rings
+            for (let i = 3; i > 0; i--) {
+                ctx.shadowBlur = 50;
+                ctx.shadowColor = `hsl(${(player.hue + i * 40) % 360}, 100%, 60%)`;
+                ctx.fillStyle = `hsla(${(player.hue + i * 40) % 360}, 100%, 60%, ${0.3 + i * 0.2})`;
+                ctx.beginPath();
+                ctx.arc(playerX, playerY, player.size / 2 * i * 0.4, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Main player body
+            const playerGradient = ctx.createRadialGradient(playerX, playerY, 0, playerX, playerY, player.size / 2);
+            playerGradient.addColorStop(0, `hsl(${player.hue}, 100%, 90%)`);
+            playerGradient.addColorStop(0.6, `hsl(${(player.hue + 60) % 360}, 100%, 70%)`);
+            playerGradient.addColorStop(1, `hsl(${(player.hue + 120) % 360}, 100%, 50%)`);
+
+            ctx.fillStyle = playerGradient;
+            ctx.shadowBlur = 50;
+            ctx.beginPath();
+            ctx.arc(playerX, playerY, player.size / 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.shadowBlur = 0;
+        }
+
+        function gameLoop() {
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function resetGame() {
+            player.x = 0;
+            player.y = 0;
+            player.hue = 0;
+            victory.style.display = 'none';
+            showHint = false;
+            initMaze();
+        }
+
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+
+        // Start
+        initMaze();
+        gameLoop();
+
+        // Movement in separate loop for better control
+        setInterval(movePlayer, 150); // Delay between moves
+    </script>
+</body>
+</html>

@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>THE AWAKENING</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+        }
+        body {
+            background: #000;
+            font-family: 'Courier New', monospace;
+        }
+        canvas {
+            display: block;
+        }
+        #story {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #fff;
+            font-size: 26px;
+            text-align: center;
+            text-shadow: 0 0 30px currentColor;
+            z-index: 999;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 1.5s;
+            max-width: 800px;
+            line-height: 2;
+            padding: 60px;
+            background: rgba(0,0,0,0.8);
+            border: 3px solid currentColor;
+        }
+        #whisper {
+            position: fixed;
+            bottom: 80px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #fff;
+            font-size: 20px;
+            text-align: center;
+            text-shadow: 0 0 20px currentColor;
+            z-index: 998;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 1s;
+            max-width: 600px;
+            font-style: italic;
+        }
+        #objective {
+            position: fixed;
+            top: 30px;
+            left: 30px;
+            color: #ffff00;
+            font-size: 18px;
+            text-shadow: 0 0 15px #ffff00;
+            z-index: 997;
+            pointer-events: none;
+            padding: 15px;
+            background: rgba(0,0,0,0.6);
+            border: 2px solid #ffff00;
+            max-width: 350px;
+        }
+        #health {
+            position: fixed;
+            top: 30px;
+            right: 30px;
+            font-size: 24px;
+            text-shadow: 0 0 15px currentColor;
+            z-index: 997;
+            pointer-events: none;
+            padding: 15px;
+            background: rgba(0,0,0,0.6);
+            border: 2px solid currentColor;
+        }
+        #action {
+            position: fixed;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #00ff00;
+            font-size: 20px;
+            text-shadow: 0 0 20px #00ff00;
+            z-index: 999;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.5s;
+            background: rgba(0,0,0,0.7);
+            padding: 12px 24px;
+            border: 2px solid #00ff00;
+        }
+    </style>
+</head>
+<body>
+    <div id="story"></div>
+    <div id="whisper"></div>
+    <div id="objective">Press SPACE to begin...</div>
+    <div id="health" style="color: #00ff00;">LIFE: ████████</div>
+    <div id="action"></div>
+    <canvas id="canvas"></canvas>
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const storyDiv = document.getElementById('story');
+        const whisperDiv = document.getElementById('whisper');
+        const objectiveDiv = document.getElementById('objective');
+        const healthDiv = document.getElementById('health');
+        const actionDiv = document.getElementById('action');
+
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        let time = 0;
+        let player = {
+            x: 0,
+            y: 0,
+            speed: 5,
+            health: 8,
+            hasKey: false,
+            hasCrystal1: false,
+            hasCrystal2: false,
+            hasCrystal3: false
+        };
+
+        let keys = {};
+        let particles = [];
+        let entities = [];
+        let phase = 'intro'; // intro, journey, puzzle, escape, finale, end
+        let canMove = false;
+        let enemiesActive = false;
+
+        // Key locations
+        const locations = {
+            start: { x: 0, y: 0 },
+            firstBeacon: { x: 800, y: -400 },
+            gate: { x: 1800, y: -800 },
+            crystalZone: { x: 2800, y: -400 },
+            safeZone: { x: 3800, y: -1200 },
+            finale: { x: 5000, y: -1500 }
+        };
+
+        // AUDIO
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        let masterGain = audioCtx.createGain();
+        masterGain.gain.value = 0.22;
+        masterGain.connect(audioCtx.destination);
+
+        let drone1 = audioCtx.createOscillator();
+        let drone2 = audioCtx.createOscillator();
+        let droneGain = audioCtx.createGain();
+        drone1.type = 'sine';
+        drone2.type = 'sine';
+        drone1.frequency.value = 80;
+        drone2.frequency.value = 120;
+        droneGain.gain.value = 0.1;
+        drone1.connect(droneGain);
+        drone2.connect(droneGain);
+        droneGain.connect(masterGain);
+
+        let delay = audioCtx.createDelay();
+        let delayGain = audioCtx.createGain();
+        delay.delayTime.value = 0.6;
+        delayGain.gain.value = 0.5;
+        delay.connect(delayGain);
+        delayGain.connect(delay);
+        delayGain.connect(masterGain);
+
+        let audioStarted = false;
+
+        function startAudio() {
+            if (!audioStarted) {
+                drone1.start();
+                drone2.start();
+                audioStarted = true;
+            }
+        }
+
+        function playTone(freq, duration, type = 'sine', vol = 0.15) {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.value = freq;
+            gain.gain.value = vol;
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(delay);
+            gain.connect(masterGain);
+            osc.start();
+            osc.stop(audioCtx.currentTime + duration);
+        }
+
+        function showStory(text, color, duration = 6000) {
+            storyDiv.textContent = text;
+            storyDiv.style.color = color;
+            storyDiv.style.borderColor = color;
+            storyDiv.style.opacity = '1';
+            playTone(200, 2.5, 'triangle', 0.2);
+            setTimeout(() => {
+                storyDiv.style.opacity = '0';
+            }, duration);
+        }
+
+        function whisper(text, color, duration = 4000) {
+            whisperDiv.textContent = text;
+            whisperDiv.style.color = color;
+            whisperDiv.style.opacity = '0.9';
+            playTone(330 + Math.random() * 110, 1, 'sine', 0.1);
+            setTimeout(() => {
+                whisperDiv.style.opacity = '0';
+            }, duration);
+        }
+
+        function showAction(text) {
+            actionDiv.textContent = text;
+            actionDiv.style.opacity = '1';
+        }
+
+        function hideAction() {
+            actionDiv.style.opacity = '0';
+        }
+
+        function updateHealth() {
+            const hearts = '█'.repeat(player.health);
+            const empty = '░'.repeat(8 - player.health);
+            healthDiv.textContent = `LIFE: ${hearts}${empty}`;
+
+            if (player.health <= 3) {
+                healthDiv.style.color = '#ff0000';
+            } else if (player.health <= 5) {
+                healthDiv.style.color = '#ffaa00';
+            } else {
+                healthDiv.style.color = '#00ff00';
+            }
+
+            if (player.health <= 0) {
+                gameOver();
+            }
+        }
+
+        function gameOver() {
+            canMove = false;
+            enemiesActive = false;
+            showStory("You have fallen...\n\nThe darkness claims you.\n\n[Press R to restart]", "hsl(0, 100%, 70%)", 999999);
+        }
+
+        // PARTICLE SYSTEM
+        class Particle {
+            constructor(x, y, vx, vy, hue, size = 2, life = 100) {
+                this.x = x;
+                this.y = y;
+                this.vx = vx;
+                this.vy = vy;
+                this.hue = hue;
+                this.size = size;
+                this.life = life;
+                this.maxLife = life;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vx *= 0.98;
+                this.vy *= 0.98;
+                this.life--;
+            }
+
+            draw(offsetX, offsetY) {
+                const alpha = this.life / this.maxLife;
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+                ctx.globalAlpha = alpha;
+                const gradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, this.size * 3);
+                gradient.addColorStop(0, `hsl(${this.hue}, 100%, 70%)`);
+                gradient.addColorStop(1, `hsla(${this.hue}, 100%, 50%, 0)`);
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, this.size * 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        // BEACON LIGHT
+        class Beacon {
+            constructor(x, y, hue, message) {
+                this.x = x;
+                this.y = y;
+                this.hue = hue;
+                this.message = message;
+                this.discovered = false;
+                this.active = true;
+            }
+
+            update() {
+                if (!this.active) return;
+
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+
+                if (dist < 150 && !this.discovered) {
+                    this.discovered = true;
+                    whisper(this.message, `hsl(${this.hue}, 90%, 70%)`);
+                    playTone(440, 2, 'sine', 0.18);
+
+                    // Explosion
+                    for (let i = 0; i < 40; i++) {
+                        const angle = (i / 40) * Math.PI * 2;
+                        const speed = Math.random() * 4 + 2;
+                        particles.push(new Particle(
+                            this.x, this.y,
+                            Math.cos(angle) * speed,
+                            Math.sin(angle) * speed,
+                            this.hue,
+                            4
+                        ));
+                    }
+                }
+
+                // Emit particles
+                if (Math.random() < 0.15) {
+                    particles.push(new Particle(
+                        this.x + (Math.random() - 0.5) * 40,
+                        this.y + (Math.random() - 0.5) * 40,
+                        (Math.random() - 0.5) * 0.5,
+                        (Math.random() - 0.5) * 0.5 - 1,
+                        this.hue,
+                        3
+                    ));
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                if (!this.active) return;
+
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+                const pulse = Math.sin(time * 3) * 0.3 + 1;
+
+                ctx.save();
+
+                // Beam
+                const gradient = ctx.createLinearGradient(screenX, screenY, screenX, 0);
+                gradient.addColorStop(0, `hsla(${this.hue}, 100%, 70%, 0.4)`);
+                gradient.addColorStop(1, `hsla(${this.hue}, 100%, 50%, 0)`);
+                ctx.fillStyle = gradient;
+                ctx.fillRect(screenX - 12, 0, 24, screenY);
+
+                // Glow
+                for (let i = 3; i > 0; i--) {
+                    const glowGradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, 50 * i * pulse);
+                    glowGradient.addColorStop(0, `hsla(${this.hue}, 100%, 70%, ${0.3 / i})`);
+                    glowGradient.addColorStop(1, `hsla(${this.hue}, 100%, 50%, 0)`);
+                    ctx.fillStyle = glowGradient;
+                    ctx.beginPath();
+                    ctx.arc(screenX, screenY, 50 * i * pulse, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // Core
+                ctx.shadowBlur = 40;
+                ctx.shadowColor = `hsl(${this.hue}, 100%, 70%)`;
+                ctx.fillStyle = `hsl(${this.hue}, 100%, 80%)`;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, 18 * pulse, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.restore();
+            }
+        }
+
+        // LOCKED GATE
+        class Gate {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.width = 120;
+                this.height = 200;
+                this.locked = true;
+                this.messageShown = false;
+            }
+
+            update() {
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+
+                if (dist < 100 && this.locked && !this.messageShown) {
+                    this.messageShown = true;
+                    showStory("A MASSIVE GATE blocks your path.\n\nIt pulses with ancient energy.\n\nYou need a KEY to open it.", "hsl(0, 80%, 70%)", 5000);
+                    playTone(110, 3, 'square', 0.2);
+                    objectiveDiv.textContent = "OBJECTIVE: Find the Ancient Key";
+                }
+
+                if (dist < 120 && this.locked) {
+                    showAction("Press E to use key");
+
+                    if (keys['e'] && player.hasKey) {
+                        this.locked = false;
+                        hideAction();
+                        showStory("The gate OPENS.\n\nThe path ahead awaits...", "hsl(120, 80%, 70%)", 4000);
+                        playTone(220, 2, 'triangle', 0.25);
+                        playTone(330, 2, 'sine', 0.2);
+                        objectiveDiv.textContent = "OBJECTIVE: Continue forward";
+
+                        // Explosion
+                        for (let i = 0; i < 80; i++) {
+                            const angle = (i / 80) * Math.PI * 2;
+                            const speed = Math.random() * 6 + 3;
+                            particles.push(new Particle(
+                                this.x, this.y,
+                                Math.cos(angle) * speed,
+                                Math.sin(angle) * speed,
+                                120,
+                                5
+                            ));
+                        }
+
+                        setTimeout(() => {
+                            phase = 'escape';
+                            whisper("The shadows awaken... RUN!", "hsl(0, 100%, 70%)", 6000);
+                            enemiesActive = true;
+                            spawnEnemies();
+                        }, 3000);
+                    } else if (keys['e'] && !player.hasKey) {
+                        whisper("You need a key...", "hsl(0, 80%, 70%)", 2000);
+                    }
+                } else {
+                    hideAction();
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                if (!this.locked) return;
+
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+
+                // Gate structure
+                ctx.fillStyle = 'rgba(100, 0, 0, 0.8)';
+                ctx.strokeStyle = `hsl(0, 100%, ${50 + Math.sin(time * 2) * 20}%)`;
+                ctx.lineWidth = 6;
+                ctx.shadowBlur = 30;
+                ctx.shadowColor = 'hsl(0, 100%, 50%)';
+
+                ctx.fillRect(screenX - this.width / 2, screenY - this.height, this.width, this.height);
+                ctx.strokeRect(screenX - this.width / 2, screenY - this.height, this.width, this.height);
+
+                // Energy lines
+                for (let i = 0; i < 5; i++) {
+                    const y = screenY - this.height + (i / 5) * this.height + Math.sin(time * 3 + i) * 10;
+                    ctx.strokeStyle = `hsl(0, 100%, 70%)`;
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.moveTo(screenX - this.width / 2, y);
+                    ctx.lineTo(screenX + this.width / 2, y);
+                    ctx.stroke();
+                }
+
+                // Lock symbol
+                ctx.fillStyle = '#ff0000';
+                ctx.font = 'bold 48px Courier New';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('🔒', screenX, screenY - this.height / 2);
+
+                ctx.restore();
+            }
+        }
+
+        // KEY
+        class Key {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.collected = false;
+                this.rotation = 0;
+            }
+
+            update() {
+                this.rotation += 0.05;
+
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+
+                if (dist < 80 && !this.collected) {
+                    showAction("Press E to collect key");
+
+                    if (keys['e']) {
+                        this.collected = true;
+                        player.hasKey = true;
+                        hideAction();
+                        whisper("Ancient Key obtained!", "hsl(50, 100%, 70%)", 3000);
+                        playTone(660, 1.5, 'triangle', 0.2);
+                        objectiveDiv.textContent = "OBJECTIVE: Return to the gate";
+
+                        // Sparkles
+                        for (let i = 0; i < 50; i++) {
+                            const angle = (i / 50) * Math.PI * 2;
+                            const speed = Math.random() * 5 + 2;
+                            particles.push(new Particle(
+                                this.x, this.y,
+                                Math.cos(angle) * speed,
+                                Math.sin(angle) * speed,
+                                50,
+                                4
+                            ));
+                        }
+                    }
+                } else if (dist >= 80) {
+                    hideAction();
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                if (this.collected) return;
+
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+                const float = Math.sin(time * 2) * 15;
+
+                ctx.save();
+                ctx.translate(screenX, screenY + float);
+                ctx.rotate(this.rotation);
+
+                // Glow
+                for (let i = 3; i > 0; i--) {
+                    const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 40 * i);
+                    gradient.addColorStop(0, `hsla(50, 100%, 70%, ${0.3 / i})`);
+                    gradient.addColorStop(1, `hsla(50, 100%, 50%, 0)`);
+                    ctx.fillStyle = gradient;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, 40 * i, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // Key
+                ctx.fillStyle = '#ffff00';
+                ctx.shadowBlur = 30;
+                ctx.shadowColor = '#ffff00';
+                ctx.font = 'bold 40px Courier New';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('🔑', 0, 0);
+
+                ctx.restore();
+            }
+        }
+
+        // ENEMY SHADOW
+        class Enemy {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.speed = 2.5;
+                this.size = 30;
+                this.targetX = x;
+                this.targetY = y;
+                this.lastDamageTime = 0;
+            }
+
+            update() {
+                if (!enemiesActive) return;
+
+                // Chase player
+                const dx = player.x - this.x;
+                const dy = player.y - this.y;
+                const dist = Math.hypot(dx, dy);
+                const angle = Math.atan2(dy, dx);
+
+                this.x += Math.cos(angle) * this.speed;
+                this.y += Math.sin(angle) * this.speed;
+
+                // Damage player
+                if (dist < 50 && Date.now() - this.lastDamageTime > 1000) {
+                    this.lastDamageTime = Date.now();
+                    player.health--;
+                    updateHealth();
+                    playTone(110, 0.3, 'sawtooth', 0.25);
+                    whisper("The shadow touches you!", "hsl(0, 100%, 70%)", 2000);
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                if (!enemiesActive) return;
+
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+
+                // Shadow form
+                const gradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, this.size);
+                gradient.addColorStop(0, 'rgba(0, 0, 0, 0.9)');
+                gradient.addColorStop(0.7, 'rgba(100, 0, 100, 0.6)');
+                gradient.addColorStop(1, 'rgba(200, 0, 200, 0)');
+
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, this.size, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Eyes
+                const eyeOffset = this.size * 0.3;
+                ctx.fillStyle = '#ff0000';
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = '#ff0000';
+                ctx.beginPath();
+                ctx.arc(screenX - eyeOffset, screenY, 5, 0, Math.PI * 2);
+                ctx.arc(screenX + eyeOffset, screenY, 5, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.restore();
+            }
+        }
+
+        // SAFE ZONE
+        class SafeZone {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.radius = 200;
+                this.activated = false;
+            }
+
+            update() {
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+
+                if (dist < this.radius && enemiesActive && !this.activated) {
+                    this.activated = true;
+                    enemiesActive = false;
+                    showStory("You've reached the SANCTUARY.\n\nThe shadows cannot enter here.\n\nYou are safe... for now.", "hsl(180, 80%, 70%)", 5000);
+                    playTone(330, 3, 'sine', 0.2);
+                    playTone(440, 3, 'triangle', 0.15);
+                    objectiveDiv.textContent = "OBJECTIVE: Rest, then continue to the summit";
+
+                    setTimeout(() => {
+                        phase = 'finale';
+                        whisper("The final ascent awaits...", "hsl(280, 90%, 70%)", 5000);
+                    }, 5000);
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+
+                // Safe zone barrier
+                const pulse = Math.sin(time * 2) * 0.2 + 1;
+                const gradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, this.radius * pulse);
+                gradient.addColorStop(0, 'hsla(180, 80%, 50%, 0.2)');
+                gradient.addColorStop(0.8, 'hsla(180, 80%, 60%, 0.1)');
+                gradient.addColorStop(1, 'hsla(180, 80%, 70%, 0)');
+
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, this.radius * pulse, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Barrier edge
+                ctx.strokeStyle = `hsla(180, 100%, 70%, ${0.5 + Math.sin(time * 3) * 0.3})`;
+                ctx.lineWidth = 4;
+                ctx.shadowBlur = 20;
+                ctx.shadowColor = 'hsl(180, 100%, 70%)';
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, this.radius, 0, Math.PI * 2);
+                ctx.stroke();
+
+                ctx.restore();
+            }
+        }
+
+        // FINALE PORTAL
+        class Finale {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.size = 0;
+                this.maxSize = 300;
+                this.reached = false;
+                this.rings = [];
+
+                for (let i = 0; i < 20; i++) {
+                    this.rings.push({
+                        radius: 40 + i * 20,
+                        speed: 0.3 + i * 0.05,
+                        offset: Math.random() * Math.PI * 2
+                    });
+                }
+            }
+
+            update() {
+                this.size = Math.min(this.size + 2, this.maxSize);
+
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+
+                if (dist < 100 && !this.reached) {
+                    this.reached = true;
+                    canMove = false;
+                    showStory("You have reached THE SUMMIT.\n\nThe journey is complete.\n\nYou are HOME.\n\n[Press R to journey again]", "hsl(0, 0%, 100%)", 999999);
+                    playTone(220, 8, 'sine', 0.25);
+                    playTone(330, 8, 'triangle', 0.2);
+                    playTone(440, 8, 'sine', 0.2);
+                    playTone(550, 8, 'triangle', 0.15);
+
+                    // Massive explosion
+                    for (let i = 0; i < 500; i++) {
+                        const angle = (i / 500) * Math.PI * 2;
+                        const speed = Math.random() * 12 + 6;
+                        particles.push(new Particle(
+                            this.x, this.y,
+                            Math.cos(angle) * speed,
+                            Math.sin(angle) * speed,
+                            Math.random() * 360,
+                            Math.random() * 10 + 4,
+                            200
+                        ));
+                    }
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+
+                // Rotating rings
+                this.rings.forEach(ring => {
+                    ctx.save();
+                    ctx.translate(screenX, screenY);
+                    ctx.rotate(time * ring.speed + ring.offset);
+
+                    const hue = (time * 70 + ring.radius) % 360;
+                    ctx.strokeStyle = `hsl(${hue}, 100%, 65%)`;
+                    ctx.lineWidth = 5;
+                    ctx.shadowBlur = 25;
+                    ctx.shadowColor = `hsl(${hue}, 100%, 60%)`;
+
+                    ctx.beginPath();
+                    ctx.arc(0, 0, ring.radius * (this.size / this.maxSize), 0, Math.PI * 2);
+                    ctx.stroke();
+
+                    ctx.restore();
+                });
+
+                // Vortex center
+                const vortexGradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, this.size);
+                vortexGradient.addColorStop(0, `hsla(${(time * 120) % 360}, 100%, 95%, 0.95)`);
+                vortexGradient.addColorStop(0.4, `hsla(${(time * 120 + 120) % 360}, 100%, 80%, 0.7)`);
+                vortexGradient.addColorStop(0.8, `hsla(${(time * 120 + 240) % 360}, 100%, 60%, 0.3)`);
+                vortexGradient.addColorStop(1, `hsla(${(time * 120) % 360}, 100%, 40%, 0)`);
+
+                ctx.fillStyle = vortexGradient;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, this.size, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Core
+                const pulse = Math.sin(time * 6) * 0.5 + 1;
+                ctx.shadowBlur = 100;
+                ctx.shadowColor = '#fff';
+                ctx.fillStyle = '#fff';
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, 50 * pulse, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.restore();
+            }
+        }
+
+        // INIT WORLD
+        function initWorld() {
+            // Beacons
+            entities.push(new Beacon(locations.firstBeacon.x, locations.firstBeacon.y, 200, "Follow the light..."));
+            entities.push(new Beacon(locations.firstBeacon.x + 400, locations.firstBeacon.y - 200, 220, "The path is long..."));
+            entities.push(new Beacon(locations.gate.x - 300, locations.gate.y + 200, 240, "An obstacle lies ahead..."));
+
+            // Gate
+            entities.push(new Gate(locations.gate.x, locations.gate.y));
+
+            // Key (hidden off to the side)
+            entities.push(new Key(locations.gate.x - 600, locations.gate.y - 400));
+
+            // Safe zone
+            entities.push(new SafeZone(locations.safeZone.x, locations.safeZone.y));
+
+            // Finale
+            entities.push(new Finale(locations.finale.x, locations.finale.y));
+        }
+
+        function spawnEnemies() {
+            for (let i = 0; i < 5; i++) {
+                entities.push(new Enemy(
+                    locations.gate.x + (Math.random() - 0.5) * 400,
+                    locations.gate.y + (Math.random() - 0.5) * 400
+                ));
+            }
+        }
+
+        // INPUT
+        window.addEventListener('keydown', (e) => {
+            keys[e.key.toLowerCase()] = true;
+
+            if (e.code === 'Space' && phase === 'intro') {
+                phase = 'journey';
+                startAudio();
+                showStory("You awaken in THE VOID.\n\nA distant light calls to you.\n\nYou must follow it.", "hsl(180, 80%, 70%)", 5000);
+                setTimeout(() => {
+                    canMove = true;
+                    objectiveDiv.textContent = "OBJECTIVE: Follow the lights";
+                }, 5000);
+            }
+
+            if (e.key.toLowerCase() === 'r' && (player.health <= 0 || phase === 'end')) {
+                location.reload();
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            keys[e.key.toLowerCase()] = false;
+        });
+
+        // PLAYER
+        function updatePlayer() {
+            if (!canMove) return;
+
+            if (keys['w']) player.y -= player.speed;
+            if (keys['s']) player.y += player.speed;
+            if (keys['a']) player.x -= player.speed;
+            if (keys['d']) player.x += player.speed;
+
+            if ((keys['w'] || keys['s'] || keys['a'] || keys['d']) && Math.random() < 0.25) {
+                particles.push(new Particle(
+                    player.x + (Math.random() - 0.5) * 30,
+                    player.y + (Math.random() - 0.5) * 30,
+                    (Math.random() - 0.5),
+                    (Math.random() - 0.5),
+                    (time * 60) % 360,
+                    2
+                ));
+            }
+        }
+
+        // RENDERING
+        function drawBackground() {
+            let bgHue = 200;
+            let intensity = 0.03;
+
+            if (enemiesActive) {
+                bgHue = 0;
+                intensity = 0.06;
+            }
+
+            const gradient = ctx.createRadialGradient(
+                canvas.width / 2, canvas.height / 2, 0,
+                canvas.width / 2, canvas.height / 2, canvas.width / 2
+            );
+            gradient.addColorStop(0, `hsla(${bgHue}, 40%, 8%, ${intensity})`);
+            gradient.addColorStop(1, `rgba(0, 0, 0, ${intensity})`);
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Grid
+            ctx.strokeStyle = `hsla(${(time * 20 + bgHue) % 360}, 30%, 30%, 0.08)`;
+            ctx.lineWidth = 1;
+            const gridSize = 100;
+            const offsetX = player.x % gridSize;
+            const offsetY = player.y % gridSize;
+
+            for (let x = -offsetX; x < canvas.width; x += gridSize) {
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, canvas.height);
+                ctx.stroke();
+            }
+
+            for (let y = -offsetY; y < canvas.height; y += gridSize) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(canvas.width, y);
+                ctx.stroke();
+            }
+        }
+
+        function drawPlayer() {
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+
+            for (let i = 3; i > 0; i--) {
+                const hue = (time * 100 + i * 40) % 360;
+                const gradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, 25 * i);
+                gradient.addColorStop(0, `hsla(${hue}, 100%, 70%, ${0.25 / i})`);
+                gradient.addColorStop(1, `hsla(${hue}, 100%, 50%, 0)`);
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(centerX, centerY, 25 * i, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            ctx.shadowBlur = 40;
+            ctx.shadowColor = `hsl(${(time * 100) % 360}, 100%, 70%)`;
+            ctx.fillStyle = `hsl(${(time * 100) % 360}, 100%, 90%)`;
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, 14, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+        }
+
+        // MAIN LOOP
+        function animate() {
+            time += 0.04;
+
+            if (audioStarted) {
+                let baseFreq1 = 80;
+                let baseFreq2 = 120;
+
+                if (enemiesActive) {
+                    baseFreq1 = 60;
+                    baseFreq2 = 90;
+                }
+
+                drone1.frequency.value = baseFreq1 + Math.sin(time * 0.3) * 12;
+                drone2.frequency.value = baseFreq2 + Math.cos(time * 0.2) * 18;
+            }
+
+            drawBackground();
+            updatePlayer();
+
+            particles = particles.filter(p => p.life > 0);
+            particles.forEach(p => {
+                p.update();
+                p.draw(player.x, player.y);
+            });
+
+            entities.forEach(e => {
+                e.update();
+                e.draw(player.x, player.y);
+            });
+
+            drawPlayer();
+
+            requestAnimationFrame(animate);
+        }
+
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+
+        initWorld();
+        animate();
+    </script>
+</body>
+</html>

@@ -1,0 +1,888 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WONDERLAND</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+        }
+        body {
+            background: #000;
+            font-family: 'Courier New', monospace;
+        }
+        canvas {
+            display: block;
+        }
+        #message {
+            position: fixed;
+            bottom: 60px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #fff;
+            font-size: 22px;
+            text-align: center;
+            text-shadow: 0 0 20px currentColor;
+            z-index: 999;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.8s;
+            max-width: 600px;
+            line-height: 1.4;
+        }
+        #coords {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            color: rgba(255,255,255,0.3);
+            font-size: 14px;
+            text-shadow: 0 0 10px rgba(255,255,255,0.5);
+            z-index: 999;
+        }
+    </style>
+</head>
+<body>
+    <div id="message"></div>
+    <div id="coords">WASD to explore</div>
+    <canvas id="canvas"></canvas>
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const messageDiv = document.getElementById('message');
+        const coordsDiv = document.getElementById('coords');
+
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        let time = 0;
+        let player = {
+            x: 0,
+            y: 0,
+            speed: 4
+        };
+
+        let keys = {};
+        let particles = [];
+        let wonders = [];
+        let discovered = new Set();
+
+        // AUDIO SETUP
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        let masterGain = audioCtx.createGain();
+        masterGain.gain.value = 0.3;
+        masterGain.connect(audioCtx.destination);
+
+        // Ambient drone
+        let drone1 = audioCtx.createOscillator();
+        let drone2 = audioCtx.createOscillator();
+        let droneGain = audioCtx.createGain();
+        drone1.type = 'sine';
+        drone2.type = 'sine';
+        drone1.frequency.value = 110;
+        drone2.frequency.value = 165;
+        droneGain.gain.value = 0.15;
+        drone1.connect(droneGain);
+        drone2.connect(droneGain);
+        droneGain.connect(masterGain);
+
+        // Reverb/delay
+        let delay = audioCtx.createDelay();
+        let delayGain = audioCtx.createGain();
+        delay.delayTime.value = 0.3;
+        delayGain.gain.value = 0.4;
+        delay.connect(delayGain);
+        delayGain.connect(delay);
+        delayGain.connect(masterGain);
+
+        let audioStarted = false;
+
+        function startAudio() {
+            if (!audioStarted) {
+                drone1.start();
+                drone2.start();
+                audioStarted = true;
+            }
+        }
+
+        function playTone(freq, duration, type = 'sine') {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+
+            osc.type = type;
+            osc.frequency.value = freq;
+
+            gain.gain.value = 0.2;
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+
+            osc.connect(gain);
+            gain.connect(delay);
+            gain.connect(masterGain);
+
+            osc.start();
+            osc.stop(audioCtx.currentTime + duration);
+        }
+
+        const messages = {
+            forest: [
+                "The singing trees hum in frequencies you can see...",
+                "Bioluminescent flowers bloom at your footsteps...",
+                "Ancient roots pulse with forgotten memories..."
+            ],
+            ocean: [
+                "Waves of light crash in slow motion...",
+                "Phosphorescent creatures dance beneath the surface...",
+                "The tide remembers everything..."
+            ],
+            mountains: [
+                "Crystal peaks refract impossible colors...",
+                "The wind carries visions from distant realms...",
+                "Stone remembers the songs of creation..."
+            ],
+            void: [
+                "You float in the space between thoughts...",
+                "Stars are born and die in your peripheral vision...",
+                "Silence has a color here..."
+            ],
+            garden: [
+                "Fractals bloom into infinite patterns...",
+                "Time flows in spirals, not lines...",
+                "Every petal contains a universe..."
+            ],
+            temple: [
+                "Ancient geometry awakens...",
+                "Symbols shift and breathe with meaning...",
+                "The architecture dreams..."
+            ]
+        };
+
+        class Particle {
+            constructor(x, y, vx, vy, hue, size = 2, life = 100) {
+                this.x = x;
+                this.y = y;
+                this.vx = vx;
+                this.vy = vy;
+                this.hue = hue;
+                this.size = size;
+                this.life = life;
+                this.maxLife = life;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vx *= 0.98;
+                this.vy *= 0.98;
+                this.life--;
+            }
+
+            draw(offsetX, offsetY) {
+                const alpha = this.life / this.maxLife;
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+                ctx.globalAlpha = alpha;
+                const gradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, this.size * 3);
+                gradient.addColorStop(0, `hsl(${this.hue}, 100%, 70%)`);
+                gradient.addColorStop(1, `hsla(${this.hue}, 100%, 50%, 0)`);
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, this.size * 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        class SingingTree {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.height = Math.random() * 150 + 100;
+                this.branches = [];
+                this.hue = 120 + Math.random() * 60;
+                this.soundWaves = [];
+
+                for (let i = 0; i < 5; i++) {
+                    this.branches.push({
+                        angle: Math.random() * Math.PI * 2,
+                        length: Math.random() * 60 + 30
+                    });
+                }
+            }
+
+            update() {
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+                if (dist < 200) {
+                    showMessage(messages.forest[Math.floor(Math.random() * messages.forest.length)], this.hue);
+
+                    if (Math.random() < 0.1) {
+                        this.soundWaves.push({ radius: 0, alpha: 1 });
+                        playTone(220 + Math.random() * 220, 0.5, 'triangle');
+                    }
+
+                    // Continuous hum based on distance
+                    const intensity = 1 - (dist / 200);
+                    drone1.frequency.value = 110 + intensity * 20;
+                }
+
+                this.soundWaves = this.soundWaves.filter(w => w.alpha > 0);
+                this.soundWaves.forEach(w => {
+                    w.radius += 2;
+                    w.alpha -= 0.02;
+                });
+            }
+
+            draw(offsetX, offsetY) {
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+
+                // Sound waves
+                this.soundWaves.forEach(w => {
+                    ctx.globalAlpha = w.alpha;
+                    ctx.strokeStyle = `hsl(${this.hue}, 80%, 60%)`;
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.arc(screenX, screenY, w.radius, 0, Math.PI * 2);
+                    ctx.stroke();
+                });
+                ctx.globalAlpha = 1;
+
+                // Trunk
+                const gradient = ctx.createLinearGradient(screenX, screenY, screenX, screenY - this.height);
+                gradient.addColorStop(0, `hsl(${this.hue - 40}, 60%, 30%)`);
+                gradient.addColorStop(1, `hsl(${this.hue}, 70%, 50%)`);
+
+                ctx.fillStyle = gradient;
+                ctx.shadowBlur = 20;
+                ctx.shadowColor = `hsl(${this.hue}, 80%, 50%)`;
+                ctx.fillRect(screenX - 10, screenY, 20, -this.height);
+
+                // Branches
+                this.branches.forEach(branch => {
+                    const angle = branch.angle + Math.sin(time) * 0.3;
+                    const endX = screenX + Math.cos(angle) * branch.length;
+                    const endY = screenY - this.height * 0.7 + Math.sin(angle) * branch.length;
+
+                    ctx.strokeStyle = `hsl(${this.hue + 30}, 90%, 60%)`;
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    ctx.moveTo(screenX, screenY - this.height * 0.7);
+                    ctx.lineTo(endX, endY);
+                    ctx.stroke();
+
+                    // Glowing leaves
+                    ctx.fillStyle = `hsl(${this.hue + 60}, 100%, 70%)`;
+                    ctx.beginPath();
+                    ctx.arc(endX, endY, 8 + Math.sin(time * 2) * 3, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+
+                ctx.shadowBlur = 0;
+                ctx.restore();
+            }
+        }
+
+        class LightOcean {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.width = 400;
+                this.height = 300;
+                this.hue = 200;
+                this.creatures = [];
+
+                for (let i = 0; i < 10; i++) {
+                    this.creatures.push({
+                        x: Math.random() * this.width - this.width / 2,
+                        y: Math.random() * this.height - this.height / 2,
+                        vx: (Math.random() - 0.5) * 0.5,
+                        vy: (Math.random() - 0.5) * 0.5,
+                        size: Math.random() * 8 + 4,
+                        hue: this.hue + Math.random() * 60
+                    });
+                }
+            }
+
+            update() {
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+                if (dist < 250) {
+                    showMessage(messages.ocean[Math.floor(Math.random() * messages.ocean.length)], this.hue);
+
+                    // Watery tones
+                    if (Math.random() < 0.05) {
+                        playTone(130 + Math.random() * 100, 1.5, 'sine');
+                    }
+
+                    const intensity = 1 - (dist / 250);
+                    drone2.frequency.value = 165 + Math.sin(time * 2) * 30 * intensity;
+                }
+
+                this.creatures.forEach(c => {
+                    c.x += c.vx;
+                    c.y += c.vy;
+
+                    if (Math.abs(c.x) > this.width / 2) c.vx *= -1;
+                    if (Math.abs(c.y) > this.height / 2) c.vy *= -1;
+                });
+            }
+
+            draw(offsetX, offsetY) {
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+
+                // Ocean surface
+                const gradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, this.width / 2);
+                gradient.addColorStop(0, `hsla(${this.hue}, 80%, 40%, 0.4)`);
+                gradient.addColorStop(0.7, `hsla(${this.hue}, 70%, 30%, 0.2)`);
+                gradient.addColorStop(1, `hsla(${this.hue}, 60%, 20%, 0)`);
+
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, this.width / 2, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Waves
+                ctx.strokeStyle = `hsla(${this.hue}, 90%, 60%, 0.3)`;
+                ctx.lineWidth = 2;
+                for (let i = 0; i < 5; i++) {
+                    ctx.beginPath();
+                    for (let x = -this.width / 2; x < this.width / 2; x += 5) {
+                        const y = Math.sin(x * 0.03 + time * 2 + i) * 10;
+                        if (x === -this.width / 2) {
+                            ctx.moveTo(screenX + x, screenY + y);
+                        } else {
+                            ctx.lineTo(screenX + x, screenY + y);
+                        }
+                    }
+                    ctx.stroke();
+                }
+
+                // Creatures
+                this.creatures.forEach(c => {
+                    const cx = screenX + c.x;
+                    const cy = screenY + c.y;
+
+                    ctx.shadowBlur = 20;
+                    ctx.shadowColor = `hsl(${c.hue}, 100%, 60%)`;
+
+                    const creatureGradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, c.size);
+                    creatureGradient.addColorStop(0, `hsl(${c.hue}, 100%, 80%)`);
+                    creatureGradient.addColorStop(1, `hsla(${c.hue}, 100%, 60%, 0)`);
+
+                    ctx.fillStyle = creatureGradient;
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, c.size, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+
+                ctx.shadowBlur = 0;
+                ctx.restore();
+            }
+        }
+
+        class CrystalMountain {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.peaks = [];
+
+                for (let i = 0; i < 7; i++) {
+                    this.peaks.push({
+                        x: (i - 3) * 40,
+                        height: Math.random() * 150 + 100,
+                        hue: 280 + Math.random() * 80
+                    });
+                }
+            }
+
+            update() {
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+                if (dist < 300) {
+                    showMessage(messages.mountains[Math.floor(Math.random() * messages.mountains.length)], 300);
+
+                    // Crystal chimes
+                    if (Math.random() < 0.03) {
+                        playTone(440 + Math.random() * 440, 0.8, 'square');
+                    }
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+
+                this.peaks.forEach(peak => {
+                    const px = screenX + peak.x;
+                    const py = screenY;
+
+                    ctx.shadowBlur = 30;
+                    ctx.shadowColor = `hsl(${peak.hue}, 100%, 60%)`;
+
+                    const gradient = ctx.createLinearGradient(px, py, px, py - peak.height);
+                    gradient.addColorStop(0, `hsl(${peak.hue}, 80%, 40%)`);
+                    gradient.addColorStop(0.5, `hsl(${peak.hue}, 90%, 60%)`);
+                    gradient.addColorStop(1, `hsl(${peak.hue + 40}, 100%, 80%)`);
+
+                    ctx.fillStyle = gradient;
+                    ctx.beginPath();
+                    ctx.moveTo(px, py);
+                    ctx.lineTo(px - 25, py);
+                    ctx.lineTo(px, py - peak.height);
+                    ctx.lineTo(px + 25, py);
+                    ctx.closePath();
+                    ctx.fill();
+
+                    ctx.strokeStyle = `hsl(${peak.hue + 40}, 100%, 90%)`;
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                });
+
+                ctx.shadowBlur = 0;
+                ctx.restore();
+            }
+        }
+
+        class FractalGarden {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.flowers = [];
+
+                for (let i = 0; i < 12; i++) {
+                    this.flowers.push({
+                        x: (Math.random() - 0.5) * 200,
+                        y: (Math.random() - 0.5) * 200,
+                        petals: Math.floor(Math.random() * 5) + 5,
+                        hue: Math.random() * 360,
+                        size: Math.random() * 20 + 15,
+                        rotation: Math.random() * Math.PI * 2
+                    });
+                }
+            }
+
+            update() {
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+                if (dist < 250) {
+                    showMessage(messages.garden[Math.floor(Math.random() * messages.garden.length)], 330);
+
+                    // Ethereal garden tones
+                    if (Math.random() < 0.04) {
+                        const freq = [261.63, 293.66, 329.63, 392.00, 440.00][Math.floor(Math.random() * 5)];
+                        playTone(freq, 1.2, 'triangle');
+                    }
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+
+                this.flowers.forEach(flower => {
+                    const fx = screenX + flower.x;
+                    const fy = screenY + flower.y;
+
+                    ctx.save();
+                    ctx.translate(fx, fy);
+                    ctx.rotate(flower.rotation + time * 0.5);
+
+                    // Draw petals
+                    for (let i = 0; i < flower.petals; i++) {
+                        const angle = (i / flower.petals) * Math.PI * 2;
+                        ctx.save();
+                        ctx.rotate(angle);
+
+                        const gradient = ctx.createRadialGradient(0, 0, 0, 0, flower.size, flower.size);
+                        gradient.addColorStop(0, `hsl(${flower.hue}, 100%, 80%)`);
+                        gradient.addColorStop(1, `hsla(${flower.hue}, 100%, 60%, 0)`);
+
+                        ctx.shadowBlur = 15;
+                        ctx.shadowColor = `hsl(${flower.hue}, 100%, 60%)`;
+                        ctx.fillStyle = gradient;
+                        ctx.beginPath();
+                        ctx.ellipse(flower.size / 2, 0, flower.size / 2, flower.size / 3, 0, 0, Math.PI * 2);
+                        ctx.fill();
+
+                        ctx.restore();
+                    }
+
+                    // Center
+                    ctx.shadowBlur = 20;
+                    ctx.fillStyle = `hsl(${(flower.hue + 180) % 360}, 100%, 70%)`;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, 8, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.restore();
+                });
+
+                ctx.shadowBlur = 0;
+                ctx.restore();
+            }
+        }
+
+        class VoidSpace {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.size = 500;
+                this.stars = [];
+
+                for (let i = 0; i < 50; i++) {
+                    this.stars.push({
+                        x: (Math.random() - 0.5) * this.size,
+                        y: (Math.random() - 0.5) * this.size,
+                        size: Math.random() * 3 + 1,
+                        hue: Math.random() * 360,
+                        twinkle: Math.random() * Math.PI * 2
+                    });
+                }
+            }
+
+            update() {
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+                if (dist < 300) {
+                    showMessage(messages.void[Math.floor(Math.random() * messages.void.length)], 270);
+
+                    // Deep void sounds
+                    if (Math.random() < 0.02) {
+                        playTone(55 + Math.random() * 55, 2, 'sawtooth');
+                    }
+
+                    const intensity = 1 - (dist / 300);
+                    drone1.frequency.value = 55 + intensity * 20;
+                    drone2.frequency.value = 82.5 + intensity * 20;
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+
+                // Dark void
+                const gradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, this.size / 2);
+                gradient.addColorStop(0, 'rgba(0, 0, 0, 0.8)');
+                gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, this.size / 2, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Stars
+                this.stars.forEach(star => {
+                    const sx = screenX + star.x;
+                    const sy = screenY + star.y;
+                    const brightness = (Math.sin(time * 2 + star.twinkle) + 1) / 2;
+
+                    ctx.globalAlpha = brightness;
+                    ctx.shadowBlur = 10;
+                    ctx.shadowColor = `hsl(${star.hue}, 100%, 60%)`;
+                    ctx.fillStyle = `hsl(${star.hue}, 100%, 80%)`;
+                    ctx.beginPath();
+                    ctx.arc(sx, sy, star.size, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+
+                ctx.globalAlpha = 1;
+                ctx.shadowBlur = 0;
+                ctx.restore();
+            }
+        }
+
+        class AncientTemple {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.symbols = [];
+
+                for (let i = 0; i < 8; i++) {
+                    const angle = (i / 8) * Math.PI * 2;
+                    this.symbols.push({
+                        x: Math.cos(angle) * 100,
+                        y: Math.sin(angle) * 100,
+                        rotation: angle,
+                        hue: 40 + i * 10
+                    });
+                }
+            }
+
+            update() {
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+                if (dist < 200) {
+                    showMessage(messages.temple[Math.floor(Math.random() * messages.temple.length)], 45);
+
+                    // Sacred temple bells
+                    if (Math.random() < 0.03) {
+                        const freq = [174.61, 196.00, 220.00, 246.94][Math.floor(Math.random() * 4)];
+                        playTone(freq * 2, 1.5, 'triangle');
+                    }
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+
+                // Temple base
+                ctx.shadowBlur = 40;
+                ctx.shadowColor = 'rgba(255, 215, 0, 0.6)';
+                ctx.strokeStyle = 'rgba(255, 215, 0, 0.4)';
+                ctx.lineWidth = 3;
+
+                // Concentric circles
+                for (let i = 3; i > 0; i--) {
+                    ctx.beginPath();
+                    ctx.arc(screenX, screenY, i * 50, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+
+                // Rotating symbols
+                this.symbols.forEach((symbol, i) => {
+                    const sx = screenX + symbol.x;
+                    const sy = screenY + symbol.y;
+
+                    ctx.save();
+                    ctx.translate(sx, sy);
+                    ctx.rotate(symbol.rotation + time);
+
+                    ctx.strokeStyle = `hsl(${symbol.hue}, 100%, 70%)`;
+                    ctx.lineWidth = 2;
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = `hsl(${symbol.hue}, 100%, 60%)`;
+
+                    // Sacred geometry
+                    ctx.beginPath();
+                    for (let j = 0; j < 6; j++) {
+                        const angle = (j / 6) * Math.PI * 2;
+                        const x = Math.cos(angle) * 15;
+                        const y = Math.sin(angle) * 15;
+                        if (j === 0) ctx.moveTo(x, y);
+                        else ctx.lineTo(x, y);
+                    }
+                    ctx.closePath();
+                    ctx.stroke();
+
+                    ctx.restore();
+                });
+
+                ctx.shadowBlur = 0;
+                ctx.restore();
+            }
+        }
+
+        let currentMessage = '';
+        let messageTimer = 0;
+
+        function showMessage(msg, hue) {
+            if (currentMessage !== msg && messageTimer === 0) {
+                currentMessage = msg;
+                messageDiv.textContent = msg;
+                messageDiv.style.color = `hsl(${hue}, 100%, 80%)`;
+                messageDiv.style.opacity = '1';
+                messageTimer = 180;
+            }
+        }
+
+        function initWorld() {
+            // Create singing forest
+            for (let i = 0; i < 8; i++) {
+                wonders.push(new SingingTree(
+                    (Math.random() - 0.5) * 1500 - 500,
+                    (Math.random() - 0.5) * 1500
+                ));
+            }
+
+            // Create light oceans
+            for (let i = 0; i < 3; i++) {
+                wonders.push(new LightOcean(
+                    (Math.random() - 0.5) * 2000,
+                    (Math.random() - 0.5) * 2000 + 500
+                ));
+            }
+
+            // Create crystal mountains
+            for (let i = 0; i < 4; i++) {
+                wonders.push(new CrystalMountain(
+                    (Math.random() - 0.5) * 2000 + 800,
+                    (Math.random() - 0.5) * 2000
+                ));
+            }
+
+            // Create fractal gardens
+            for (let i = 0; i < 5; i++) {
+                wonders.push(new FractalGarden(
+                    (Math.random() - 0.5) * 2500,
+                    (Math.random() - 0.5) * 2500
+                ));
+            }
+
+            // Create void spaces
+            for (let i = 0; i < 3; i++) {
+                wonders.push(new VoidSpace(
+                    (Math.random() - 0.5) * 3000,
+                    (Math.random() - 0.5) * 3000
+                ));
+            }
+
+            // Create ancient temples
+            for (let i = 0; i < 3; i++) {
+                wonders.push(new AncientTemple(
+                    (Math.random() - 0.5) * 2500,
+                    (Math.random() - 0.5) * 2500
+                ));
+            }
+        }
+
+        window.addEventListener('keydown', (e) => {
+            keys[e.key.toLowerCase()] = true;
+            startAudio();
+        });
+        window.addEventListener('keyup', (e) => keys[e.key.toLowerCase()] = false);
+        canvas.addEventListener('click', startAudio);
+
+        function updatePlayer() {
+            if (keys['w']) player.y -= player.speed;
+            if (keys['s']) player.y += player.speed;
+            if (keys['a']) player.x -= player.speed;
+            if (keys['d']) player.x += player.speed;
+
+            // Particle trail
+            if ((keys['w'] || keys['s'] || keys['a'] || keys['d']) && Math.random() < 0.4) {
+                particles.push(new Particle(
+                    player.x + (Math.random() - 0.5) * 30,
+                    player.y + (Math.random() - 0.5) * 30,
+                    (Math.random() - 0.5),
+                    (Math.random() - 0.5),
+                    (time * 50) % 360,
+                    2,
+                    60
+                ));
+            }
+        }
+
+        function drawBackground() {
+            // Ambient background based on position
+            const bgHue = (player.x * 0.1 + player.y * 0.1) % 360;
+            const gradient = ctx.createRadialGradient(
+                canvas.width / 2, canvas.height / 2, 0,
+                canvas.width / 2, canvas.height / 2, canvas.width / 2
+            );
+            gradient.addColorStop(0, `hsla(${bgHue}, 50%, 5%, 0.05)`);
+            gradient.addColorStop(1, 'rgba(0, 0, 0, 0.05)');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Subtle grid
+            ctx.strokeStyle = `hsla(${(time * 10) % 360}, 30%, 30%, 0.08)`;
+            ctx.lineWidth = 1;
+            const gridSize = 150;
+            const offsetX = player.x % gridSize;
+            const offsetY = player.y % gridSize;
+
+            for (let x = -offsetX; x < canvas.width; x += gridSize) {
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, canvas.height);
+                ctx.stroke();
+            }
+
+            for (let y = -offsetY; y < canvas.height; y += gridSize) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(canvas.width, y);
+                ctx.stroke();
+            }
+        }
+
+        function drawPlayer() {
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+
+            // Player aura
+            for (let i = 3; i > 0; i--) {
+                const gradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, 20 * i);
+                gradient.addColorStop(0, `hsla(${(time * 100) % 360}, 100%, 80%, ${0.3 / i})`);
+                gradient.addColorStop(1, `hsla(${(time * 100 + 60) % 360}, 100%, 60%, 0)`);
+
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(centerX, centerY, 20 * i, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Player core
+            ctx.shadowBlur = 40;
+            ctx.shadowColor = `hsl(${(time * 100) % 360}, 100%, 70%)`;
+            ctx.fillStyle = `hsl(${(time * 100) % 360}, 100%, 90%)`;
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, 10, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+        }
+
+        function animate() {
+            time += 0.03;
+
+            // Modulate drones for ambient atmosphere
+            if (audioStarted) {
+                drone1.frequency.value = 110 + Math.sin(time * 0.3) * 10;
+                drone2.frequency.value = 165 + Math.cos(time * 0.2) * 15;
+            }
+
+            drawBackground();
+            updatePlayer();
+
+            // Update message timer
+            if (messageTimer > 0) {
+                messageTimer--;
+                if (messageTimer === 0) {
+                    messageDiv.style.opacity = '0';
+                    setTimeout(() => currentMessage = '', 800);
+                }
+            }
+
+            // Update and draw particles
+            particles = particles.filter(p => p.life > 0);
+            particles.forEach(p => {
+                p.update();
+                p.draw(player.x, player.y);
+            });
+
+            // Update and draw wonders
+            wonders.forEach(w => {
+                w.update();
+                w.draw(player.x, player.y);
+            });
+
+            drawPlayer();
+
+            // Update coords
+            coordsDiv.textContent = `(${Math.floor(player.x)}, ${Math.floor(player.y)})`;
+
+            requestAnimationFrame(animate);
+        }
+
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+
+        initWorld();
+        animate();
+    </script>
+</body>
+</html>

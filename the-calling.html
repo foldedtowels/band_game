@@ -1,0 +1,1643 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>THE CALLING</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+        }
+        body {
+            background: #000;
+            font-family: 'Courier New', monospace;
+        }
+        canvas {
+            display: block;
+        }
+        #story {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #fff;
+            font-size: 26px;
+            text-align: center;
+            text-shadow: 0 0 30px currentColor;
+            z-index: 999;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 1.5s;
+            max-width: 900px;
+            line-height: 2;
+            padding: 60px;
+            background: rgba(0,0,0,0.9);
+            border: 3px solid currentColor;
+        }
+        #voice {
+            position: fixed;
+            bottom: 100px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #fff;
+            font-size: 22px;
+            text-align: center;
+            text-shadow: 0 0 25px currentColor;
+            z-index: 998;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 1.2s;
+            max-width: 700px;
+            font-style: italic;
+            line-height: 1.6;
+        }
+        #memories {
+            position: fixed;
+            top: 30px;
+            left: 30px;
+            color: #ff00ff;
+            font-size: 18px;
+            text-shadow: 0 0 15px #ff00ff;
+            z-index: 997;
+            pointer-events: none;
+            padding: 15px;
+            background: rgba(0,0,0,0.7);
+            border: 2px solid #ff00ff;
+        }
+        #objective {
+            position: fixed;
+            top: 100px;
+            left: 30px;
+            color: #00ffff;
+            font-size: 18px;
+            text-shadow: 0 0 15px #00ffff;
+            z-index: 997;
+            pointer-events: none;
+            padding: 15px;
+            background: rgba(0,0,0,0.7);
+            border: 2px solid #00ffff;
+            max-width: 350px;
+        }
+        #compass {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #ffff00;
+            font-size: 80px;
+            text-shadow: 0 0 30px #ffff00;
+            z-index: 996;
+            pointer-events: none;
+            opacity: 0;
+            display: none;
+        }
+        #distance {
+            position: fixed;
+            top: 170px;
+            left: 30px;
+            color: #ffff00;
+            font-size: 16px;
+            text-shadow: 0 0 15px #ffff00;
+            z-index: 997;
+            pointer-events: none;
+            padding: 12px;
+            background: rgba(0,0,0,0.7);
+            border: 2px solid #ffff00;
+        }
+        #action {
+            position: fixed;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #00ff00;
+            font-size: 20px;
+            text-shadow: 0 0 20px #00ff00;
+            z-index: 999;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.5s;
+            background: rgba(0,0,0,0.8);
+            padding: 12px 24px;
+            border: 2px solid #00ff00;
+        }
+    </style>
+</head>
+<body>
+    <div id="story"></div>
+    <div id="voice"></div>
+    <div id="memories">MEMORIES: 0/5</div>
+    <div id="objective">Press SPACE to remember...</div>
+    <div id="compass">→</div>
+    <div id="distance">Distance: ---</div>
+    <div id="action"></div>
+    <canvas id="canvas"></canvas>
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const storyDiv = document.getElementById('story');
+        const voiceDiv = document.getElementById('voice');
+        const memoriesDiv = document.getElementById('memories');
+        const objectiveDiv = document.getElementById('objective');
+        const compassDiv = document.getElementById('compass');
+        const distanceDiv = document.getElementById('distance');
+        const actionDiv = document.getElementById('action');
+
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        let time = 0;
+        let player = {
+            x: 0,
+            y: 0,
+            speed: 5,
+            memories: 0
+        };
+
+        let keys = {};
+        let particles = [];
+        let entities = [];
+        let canMove = false;
+        let currentPhase = 'intro';
+        let currentTarget = null; // Current navigation target
+
+        // Story state
+        let storyBeats = {
+            intro: false,
+            memory1: false,
+            memory2: false,
+            memory3: false,
+            revelation: false,
+            memory4: false,
+            memory5: false,
+            truth: false,
+            choice: false,
+            ending: false
+        };
+
+        // PROCEDURAL COLOR PALETTE GENERATION
+        function generateColorPalette() {
+            const baseHue = seededRandomRange(0, 360);
+
+            return {
+                voice: (baseHue + seededRandomRange(160, 200)) % 360,
+                memory1: (baseHue + 0) % 360,
+                memory2: (baseHue + 20) % 360,
+                memory3: (baseHue + 40) % 360,
+                memory4: (baseHue + 60) % 360,
+                memory5: (baseHue + 80) % 360,
+                revelation: (baseHue + 180) % 360,
+                darkness: (baseHue + 270) % 360,
+                choice: (baseHue + 90) % 360,
+                journey: (baseHue + 140) % 360,
+                objective: (baseHue + 180) % 360,
+                distance: (baseHue + 60) % 360,
+                action: (baseHue + 120) % 360,
+                background: baseHue
+            };
+        }
+
+        let colorPalette = {};
+
+        function getColor(key, saturation = 90, lightness = 75) {
+            return `hsl(${colorPalette[key]}, ${saturation}%, ${lightness}%)`;
+        }
+
+        function getColorA(key, saturation = 90, lightness = 75, alpha = 1) {
+            return `hsla(${colorPalette[key]}, ${saturation}%, ${lightness}%, ${alpha})`;
+        }
+
+        function applyColorPaletteToUI() {
+            memoriesDiv.style.color = getColor('memory1');
+            memoriesDiv.style.borderColor = getColor('memory1');
+            memoriesDiv.style.textShadow = `0 0 15px ${getColor('memory1')}`;
+
+            objectiveDiv.style.color = getColor('objective');
+            objectiveDiv.style.borderColor = getColor('objective');
+            objectiveDiv.style.textShadow = `0 0 15px ${getColor('objective')}`;
+
+            distanceDiv.style.color = getColor('distance');
+            distanceDiv.style.borderColor = getColor('distance');
+            distanceDiv.style.textShadow = `0 0 15px ${getColor('distance')}`;
+
+            actionDiv.style.color = getColor('action');
+            actionDiv.style.borderColor = getColor('action');
+            actionDiv.style.textShadow = `0 0 20px ${getColor('action')}`;
+        }
+
+        // The Voice (your sister calling you back)
+        const voiceLines = {
+            intro: ["PLEASE... CAN YOU HEAR ME?", "YOU HAVE TO WAKE UP", "FOLLOW MY VOICE BEFORE IT'S TOO LATE"],
+            guiding: ["I'M HERE... DON'T FADE", "KEEP MOVING... THEY'RE WATCHING", "DON'T GIVE UP ON ME", "I WON'T LET THEM TAKE YOU"],
+            memory1: ["DO YOU REMEMBER THE GARDEN?", "WE USED TO PLAY THERE... BEFORE", "YOU PROMISED YOU'D COME BACK TO ME"],
+            memory2: ["THE ACCIDENT... THE BLOOD...", "IT WASN'T YOUR FAULT BUT YOU'RE PAYING", "PLEASE... DON'T BLAME YOURSELF FOR SURVIVING"],
+            memory3: ["I'M STILL HERE... WAITING IN THAT CHAIR", "EVERY DAY I HOLD YOUR HAND", "YOUR SKIN IS WARM... YOU'RE STILL FIGHTING IN THERE"],
+            revelation: ["YOU'VE BEEN ASLEEP SO LONG...", "I NEED YOU TO FIGHT HARDER", "THE DOCTORS SAY THERE'S BARELY ANY TIME LEFT"],
+            memory4: ["MOM'S MUSIC BOX... IT STILL PLAYS", "OUR SONG... IT ECHOES IN THIS HOSPITAL", "I BROUGHT IT TODAY... CAN YOU HEAR IT?"],
+            memory5: ["THEY WANT TO PULL THE PLUG", "BUT I KNOW YOU'RE TRYING TO COME BACK", "THIS IS OUR LAST CHANCE BEFORE THEY END IT"],
+            truth: ["THE CHOICE IS YOURS NOW", "STAY IN THE PEACE OF NOTHING", "OR COME BACK TO THE PAIN OF LIVING", "BUT KNOW THAT I LOVE YOU MORE THAN ANYTHING"],
+            wake: ["YES! YOUR HEART MONITOR IS SCREAMING!", "YOU'RE FIGHTING YOUR WAY BACK!", "COME BACK TO ME NOW!"],
+            peace: ["IT'S OKAY... I UNDERSTAND", "YOU CAN REST NOW... THE PAIN ENDS", "I'LL BE OKAY... I PROMISE...", "...GOODBYE"]
+        };
+
+        // PROCEDURAL MAP GENERATION
+        function generateMap() {
+            const generatedLocations = {};
+            const sequence = ['start', 'memory1', 'memory2', 'revelation',
+                             'memory3', 'memory4', 'darkness', 'memory5', 'choice'];
+
+            generatedLocations.start = { x: 0, y: 0 };
+            let prevLocation = generatedLocations.start;
+
+            for (let i = 1; i < sequence.length; i++) {
+                const key = sequence[i];
+                const inMaze = seededRandom() < 0.7 && // 70% maze chance
+                              !['revelation', 'darkness', 'choice'].includes(key);
+
+                const distance = seededRandomRange(800, 2000);
+                const angle = seededRandomRange(-Math.PI / 3, Math.PI / 3);
+
+                const baseX = prevLocation.x + Math.cos(angle) * distance;
+                const baseY = prevLocation.y + Math.sin(angle) * distance;
+
+                generatedLocations[key] = {
+                    x: baseX,
+                    y: baseY,
+                    maze: inMaze ? generateMazeSection(baseX, baseY) : null
+                };
+
+                prevLocation = generatedLocations[key];
+            }
+
+            return generatedLocations;
+        }
+
+        function generateMazeSection(centerX, centerY) {
+            const numCorridors = seededRandomInt(3, 6); // Reduced from 5-11 to 3-6
+            const corridors = [];
+
+            for (let i = 0; i < numCorridors; i++) {
+                const angle = seededRandom() * Math.PI * 2;
+                const length = seededRandomRange(300, 800);
+
+                corridors.push({
+                    x1: centerX + Math.cos(angle) * 100,
+                    y1: centerY + Math.sin(angle) * 100,
+                    x2: centerX + Math.cos(angle) * (100 + length),
+                    y2: centerY + Math.sin(angle) * (100 + length),
+                    width: 200
+                });
+            }
+
+            return corridors;
+        }
+
+        // Locations
+        const locations = {
+            start: { x: 0, y: 0 },
+            memory1: { x: 1000, y: -600 },
+            memory2: { x: 2200, y: -1200 },
+            revelation: { x: 3200, y: -800 },
+            memory3: { x: 4000, y: -1600 },
+            memory4: { x: 5200, y: -2000 },
+            darkness: { x: 6000, y: -1400 },
+            memory5: { x: 7000, y: -2200 },
+            choice: { x: 8500, y: -2600 }
+        };
+
+        // PROCEDURAL GENERATION SYSTEM
+        let gameProceduralSeed = Date.now();
+        let procGenState = gameProceduralSeed;
+
+        function seededRandom() {
+            // Linear congruential generator for deterministic randomness
+            procGenState = (procGenState * 1664525 + 1013904223) % 4294967296;
+            return procGenState / 4294967296;
+        }
+
+        function seededRandomRange(min, max) {
+            return min + seededRandom() * (max - min);
+        }
+
+        function seededRandomInt(min, max) {
+            return Math.floor(seededRandomRange(min, max));
+        }
+
+        function seededRandomChoice(array) {
+            return array[Math.floor(seededRandom() * array.length)];
+        }
+
+        // PROCEDURAL AUDIO FREQUENCY GENERATION
+        function generateAudioFrequencies() {
+            const baseFreq = seededRandomRange(60, 120);
+            const interval = seededRandomRange(1.4, 1.7); // Musical interval
+
+            return {
+                drone1: baseFreq,
+                drone2: baseFreq * interval,
+                beaconBase: baseFreq * 2,
+                beaconRange: seededRandomRange(100, 200),
+                pingBase: baseFreq * 4,
+                pingRange: seededRandomRange(200, 400),
+                storyTone: baseFreq * 3,
+                memoryTone: baseFreq * 6,
+                horrorLow: baseFreq * 0.5,
+                horrorHigh: baseFreq * 0.75
+            };
+        }
+
+        let audioFrequencies = {};
+
+        // AUDIO
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        let masterGain = audioCtx.createGain();
+        masterGain.gain.value = 0.2;
+        masterGain.connect(audioCtx.destination);
+
+        let drone1 = audioCtx.createOscillator();
+        let drone2 = audioCtx.createOscillator();
+        let droneGain = audioCtx.createGain();
+        drone1.type = 'sine';
+        drone2.type = 'sine';
+        drone1.frequency.value = audioFrequencies.drone1 || 85;
+        drone2.frequency.value = audioFrequencies.drone2 || 127.5;
+        droneGain.gain.value = 0.1;
+        drone1.connect(droneGain);
+        drone2.connect(droneGain);
+        droneGain.connect(masterGain);
+
+        let delay = audioCtx.createDelay();
+        let delayGain = audioCtx.createGain();
+        delay.delayTime.value = 0.6;
+        delayGain.gain.value = 0.45;
+        delay.connect(delayGain);
+        delayGain.connect(delay);
+        delayGain.connect(masterGain);
+
+        let audioStarted = false;
+
+        function startAudio() {
+            if (!audioStarted) {
+                drone1.start();
+                drone2.start();
+                audioStarted = true;
+            }
+        }
+
+        function playTone(freq, duration, type = 'sine', vol = 0.15) {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.value = freq;
+            gain.gain.value = vol;
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(delay);
+            gain.connect(masterGain);
+            osc.start();
+            osc.stop(audioCtx.currentTime + duration);
+        }
+
+        function showStory(text, color, duration = 7000) {
+            storyDiv.textContent = text;
+            storyDiv.style.color = color;
+            storyDiv.style.borderColor = color;
+            storyDiv.style.opacity = '1';
+            playTone(200, 2.5, 'triangle', 0.18);
+            setTimeout(() => {
+                storyDiv.style.opacity = '0';
+            }, duration);
+        }
+
+        function speakVoice(text, color = "hsl(180, 90%, 75%)", duration = 5000) {
+            voiceDiv.textContent = `"${text}"`;
+            voiceDiv.style.color = color;
+            voiceDiv.style.opacity = '1';
+            playTone(330 + Math.random() * 110, 1.5, 'sine', 0.12);
+            setTimeout(() => {
+                voiceDiv.style.opacity = '0';
+            }, duration);
+        }
+
+        function showAction(text) {
+            actionDiv.textContent = text;
+            actionDiv.style.opacity = '1';
+        }
+
+        function hideAction() {
+            actionDiv.style.opacity = '0';
+        }
+
+        // Random voice guidance
+        let voiceTimer = 0;
+        function guidingVoice() {
+            if (currentPhase === 'journey' && canMove) {
+                voiceTimer++;
+                if (voiceTimer > 400 + Math.random() * 300) {
+                    voiceTimer = 0;
+                    const line = voiceLines.guiding[Math.floor(Math.random() * voiceLines.guiding.length)];
+                    speakVoice(line, "hsl(180, 90%, 75%)", 4000);
+                }
+            }
+        }
+
+        // PARTICLE SYSTEM
+        class Particle {
+            constructor(x, y, vx, vy, hue, size = 2, life = 100) {
+                this.x = x;
+                this.y = y;
+                this.vx = vx;
+                this.vy = vy;
+                this.hue = hue;
+                this.size = size;
+                this.life = life;
+                this.maxLife = life;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vx *= 0.98;
+                this.vy *= 0.98;
+                this.life--;
+            }
+
+            draw(offsetX, offsetY) {
+                const alpha = this.life / this.maxLife;
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+                ctx.globalAlpha = alpha;
+                const gradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, this.size * 3);
+                gradient.addColorStop(0, `hsl(${this.hue}, 100%, 70%)`);
+                gradient.addColorStop(1, `hsla(${this.hue}, 100%, 50%, 0)`);
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, this.size * 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        // MEMORY FRAGMENT
+        class MemoryFragment {
+            constructor(x, y, memoryNum, story, voiceText, nextObjective) {
+                this.x = x;
+                this.y = y;
+                this.memoryNum = memoryNum;
+                this.story = story;
+                this.voiceText = voiceText;
+                this.nextObjective = nextObjective;
+                this.collected = false;
+                this.rotation = 0;
+                this.hue = colorPalette[`memory${memoryNum}`] || (280 + memoryNum * 20);
+            }
+
+            update() {
+                this.rotation += 0.03;
+
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+
+                if (dist < 100 && !this.collected) {
+                    showAction("Press E to remember");
+
+                    if (keys['e']) {
+                        this.collected = true;
+                        player.memories++;
+                        hideAction();
+
+                        showStory(this.story, `hsl(${this.hue}, 90%, 75%)`, 8000);
+
+                        setTimeout(() => {
+                            this.voiceText.forEach((line, i) => {
+                                setTimeout(() => {
+                                    speakVoice(line, `hsl(${this.hue}, 90%, 75%)`, 5000);
+                                }, i * 5500);
+                            });
+                        }, 2000);
+
+                        memoriesDiv.textContent = `MEMORIES: ${player.memories}/5`;
+                        objectiveDiv.textContent = this.nextObjective;
+
+                        // Update navigation target
+                        if (this.memoryNum === 1) currentTarget = locations.memory2;
+                        else if (this.memoryNum === 2) currentTarget = locations.revelation;
+                        else if (this.memoryNum === 3) currentTarget = locations.memory4;
+                        else if (this.memoryNum === 4) currentTarget = locations.memory5;
+                        else if (this.memoryNum === 5) currentTarget = locations.choice;
+
+                        playTone(440 + this.memoryNum * 110, 3, 'triangle', 0.2);
+
+                        // Explosion
+                        for (let i = 0; i < 100; i++) {
+                            const angle = (i / 100) * Math.PI * 2;
+                            const speed = Math.random() * 6 + 3;
+                            particles.push(new Particle(
+                                this.x, this.y,
+                                Math.cos(angle) * speed,
+                                Math.sin(angle) * speed,
+                                this.hue,
+                                5,
+                                120
+                            ));
+                        }
+                    }
+                } else if (dist >= 100) {
+                    hideAction();
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                if (this.collected) return;
+
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+                const float = Math.sin(time * 2) * 20;
+
+                ctx.save();
+                ctx.translate(screenX, screenY + float);
+                ctx.rotate(this.rotation);
+
+                // Outer glow
+                for (let i = 4; i > 0; i--) {
+                    const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 50 * i);
+                    gradient.addColorStop(0, `hsla(${this.hue}, 100%, 70%, ${0.25 / i})`);
+                    gradient.addColorStop(1, `hsla(${this.hue}, 100%, 50%, 0)`);
+                    ctx.fillStyle = gradient;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, 50 * i, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // Memory crystal
+                ctx.shadowBlur = 40;
+                ctx.shadowColor = `hsl(${this.hue}, 100%, 70%)`;
+
+                const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 30);
+                gradient.addColorStop(0, `hsl(${this.hue}, 100%, 90%)`);
+                gradient.addColorStop(1, `hsl(${this.hue}, 100%, 60%)`);
+                ctx.fillStyle = gradient;
+
+                ctx.beginPath();
+                for (let i = 0; i < 8; i++) {
+                    const angle = (i / 8) * Math.PI * 2 + this.rotation;
+                    const radius = i % 2 === 0 ? 30 : 20;
+                    const x = Math.cos(angle) * radius;
+                    const y = Math.sin(angle) * radius;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }
+                ctx.closePath();
+                ctx.fill();
+
+                ctx.strokeStyle = `hsl(${this.hue}, 100%, 100%)`;
+                ctx.lineWidth = 3;
+                ctx.stroke();
+
+                // Memory number
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 20px Courier New';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(this.memoryNum, 0, 0);
+
+                ctx.restore();
+            }
+        }
+
+        // REVELATION POINT
+        class RevelationPoint {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.triggered = false;
+                this.size = 150;
+            }
+
+            update() {
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+
+                if (dist < this.size && !this.triggered && player.memories >= 2) {
+                    this.triggered = true;
+                    canMove = false;
+
+                    showStory("THE MEMORIES FLOOD BACK\n\nTHE CRASH\nTHE BLOOD\nTHE HOSPITAL\nTHE MACHINES\n\nYOU'RE TRAPPED BETWEEN DEATH AND LIFE", "hsl(0, 80%, 70%)", 9000);
+
+                    playTone(110, 4, 'sawtooth', 0.2);
+                    playTone(165, 4, 'triangle', 0.15);
+
+                    setTimeout(() => {
+                        voiceLines.revelation.forEach((line, i) => {
+                            setTimeout(() => {
+                                speakVoice(line, "hsl(180, 90%, 75%)", 5000);
+                            }, i * 5500);
+                        });
+                    }, 9000);
+
+                    setTimeout(() => {
+                        canMove = true;
+                        currentPhase = 'understanding';
+                        objectiveDiv.textContent = "Continue gathering memories...";
+                        currentTarget = locations.memory3;
+                    }, 27000);
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+
+                const pulse = Math.sin(time * 2) * 0.3 + 1;
+                const gradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, this.size * pulse);
+                gradient.addColorStop(0, 'hsla(0, 80%, 50%, 0.3)');
+                gradient.addColorStop(0.5, 'hsla(0, 80%, 40%, 0.15)');
+                gradient.addColorStop(1, 'hsla(0, 80%, 30%, 0)');
+
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, this.size * pulse, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.restore();
+            }
+        }
+
+        // SHADOW REGRETS (enemies) - NOW ACTUALLY SCARY
+        class ShadowRegret {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.speed = 2.8; // FASTER
+                this.size = 40;
+                this.active = false;
+                this.chasing = false;
+                this.screamTimer = 0;
+                this.faces = ['☠️', '👁️', '🦷', '💀'];
+                this.currentFace = 0;
+            }
+
+            update() {
+                if (!this.active || currentPhase !== 'darkness') return;
+
+                const dx = player.x - this.x;
+                const dy = player.y - this.y;
+                const dist = Math.hypot(dx, dy);
+                const angle = Math.atan2(dy, dx);
+
+                // AGGRO when player gets close
+                if (dist < 400 && !this.chasing) {
+                    this.chasing = true;
+                    const aggroMessages = ["IT SEES YOU", "IT KNOWS YOUR FACE", "YOU CAN'T HIDE FROM THIS", "IT SMELLS YOUR FEAR"];
+                    whisper(aggroMessages[Math.floor(Math.random() * aggroMessages.length)], "hsl(0, 100%, 70%)", 2000);
+                    playTone(110, 0.5, 'sawtooth', 0.3);
+                }
+
+                if (this.chasing) {
+                    // Chase faster as it gets closer
+                    const speedMultiplier = Math.max(1, 3 - dist / 200);
+                    this.x += Math.cos(angle) * this.speed * speedMultiplier;
+                    this.y += Math.sin(angle) * this.speed * speedMultiplier;
+
+                    // Random screams
+                    this.screamTimer++;
+                    if (this.screamTimer > 60 && Math.random() < 0.05) {
+                        this.screamTimer = 0;
+                        const screamMessages = [
+                            "I REMEMBER WHAT YOU DID",
+                            "YOU KILLED THEM",
+                            "IT WAS YOUR FAULT",
+                            "YOU DESERVE THIS",
+                            "STOP FIGHTING IT",
+                            "LET ME IN"
+                        ];
+                        whisper(screamMessages[Math.floor(Math.random() * screamMessages.length)], "hsl(0, 100%, 70%)", 1500);
+                        playTone(55 + Math.random() * 55, 0.3, 'sawtooth', 0.25);
+                    }
+
+                    // Change face rapidly when close
+                    if (dist < 200 && Math.random() < 0.3) {
+                        this.currentFace = Math.floor(Math.random() * this.faces.length);
+                    }
+                }
+
+                if (dist < 60) {
+                    canMove = false;
+                    this.active = false;
+                    this.chasing = false;
+
+                    // JUMPSCARE
+                    showStory("IT GRABS YOUR THROAT\n\n\n\nFREEZING FINGERS CRUSHING\n\n\nYOU CAN'T BREATHE\n\n\nSO COLD SO COLD SO COLD", "hsl(0, 100%, 70%)", 4000);
+                    playTone(55, 1, 'sawtooth', 0.35);
+                    playTone(110, 1, 'square', 0.3);
+
+                    // Screen shake effect
+                    canvas.style.transform = 'translate(0, 0)';
+                    for (let i = 0; i < 20; i++) {
+                        setTimeout(() => {
+                            const shakeX = (Math.random() - 0.5) * 20;
+                            const shakeY = (Math.random() - 0.5) * 20;
+                            canvas.style.transform = `translate(${shakeX}px, ${shakeY}px)`;
+                        }, i * 50);
+                    }
+                    setTimeout(() => {
+                        canvas.style.transform = 'translate(0, 0)';
+                    }, 1000);
+
+                    // Let player move again after jumpscare
+                    setTimeout(() => {
+                        canMove = true;
+                        whisper("YOU ESCAPED... THIS TIME", "hsl(180, 80%, 70%)", 2000);
+                    }, 4500);
+
+                    setTimeout(() => {
+                        this.x = this.x - 600;
+                        this.y = this.y - 600;
+                        canMove = true;
+                        speakVoice("KEEP RUNNING!", "hsl(120, 90%, 70%)");
+                    }, 4000);
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                if (!this.active) return;
+
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+
+                ctx.save();
+
+                const gradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, this.size);
+                gradient.addColorStop(0, 'rgba(0, 0, 0, 0.95)');
+                gradient.addColorStop(0.6, 'rgba(80, 0, 80, 0.7)');
+                gradient.addColorStop(1, 'rgba(160, 0, 160, 0)');
+
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, this.size, 0, Math.PI * 2);
+                ctx.fill();
+
+                // SCARY FACE when chasing
+                if (this.chasing) {
+                    ctx.shadowBlur = 30;
+                    ctx.shadowColor = '#ff0000';
+                    ctx.fillStyle = '#fff';
+                    ctx.font = 'bold 50px Courier New';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(this.faces[this.currentFace], screenX, screenY);
+
+                    // RED GLOWING EYES
+                    const eyeGlow = Math.sin(time * 10) * 0.5 + 0.5;
+                    ctx.shadowBlur = 25 * eyeGlow;
+                    ctx.fillStyle = `rgba(255, 0, 0, ${0.8 + eyeGlow * 0.2})`;
+                    ctx.beginPath();
+                    ctx.arc(screenX - 18, screenY - 12, 10, 0, Math.PI * 2);
+                    ctx.arc(screenX + 18, screenY - 12, 10, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    // Whispers when not chasing
+                    ctx.fillStyle = 'rgba(255, 0, 0, 0.7)';
+                    ctx.font = 'italic 13px Courier New';
+                    ctx.textAlign = 'center';
+                    const regrets = ['your fault', 'you failed', 'give up', 'alone forever'];
+                    const text = regrets[Math.floor(time * 2) % regrets.length];
+                    ctx.fillText(text, screenX, screenY);
+                }
+
+                ctx.restore();
+            }
+        }
+
+        // THE CHOICE
+        class FinalChoice {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.wakePortal = { x: x - 300, y: y, label: "WAKE UP" };
+                this.peacePortal = { x: x + 300, y: y, label: "REST" };
+                this.choiceShown = false;
+                this.chosen = false;
+            }
+
+            update() {
+                const dist = Math.hypot(this.x - player.x, this.y - player.y);
+
+                if (dist < 400 && !this.choiceShown && player.memories >= 5) {
+                    this.choiceShown = true;
+                    canMove = false;
+
+                    showStory("THIS IS IT\n\nTHE MOMENT OF TRUTH\n\nYOU REMEMBER EVERYTHING NOW\n\nEVERY PAINFUL DETAIL", "hsl(280, 90%, 75%)", 8000);
+
+                    setTimeout(() => {
+                        voiceLines.truth.forEach((line, i) => {
+                            setTimeout(() => {
+                                speakVoice(line, "hsl(180, 90%, 75%)", 5000);
+                            }, i * 5500);
+                        });
+                    }, 8000);
+
+                    setTimeout(() => {
+                        canMove = true;
+                        objectiveDiv.textContent = "Left: Wake Up  |  Right: Find Peace";
+                    }, 28000);
+                }
+
+                // Check proximity to portals
+                const distWake = Math.hypot(this.wakePortal.x - player.x, this.wakePortal.y - player.y);
+                const distPeace = Math.hypot(this.peacePortal.x - player.x, this.peacePortal.y - player.y);
+
+                if (distWake < 100 && !this.chosen && this.choiceShown) {
+                    showAction("Press E to wake up");
+                    if (keys['e']) {
+                        this.chosen = true;
+                        this.endingWake();
+                    }
+                } else if (distPeace < 100 && !this.chosen && this.choiceShown) {
+                    showAction("Press E to rest");
+                    if (keys['e']) {
+                        this.chosen = true;
+                        this.endingPeace();
+                    }
+                } else {
+                    hideAction();
+                }
+            }
+
+            endingWake() {
+                canMove = false;
+                hideAction();
+                showStory("YOU FIGHT\n\nYOUR EYES SNAP OPEN\n\nBLINDING HOSPITAL LIGHTS\n\nYOUR SISTER'S TEARS FALLING ON YOUR FACE\n\n\"YOU CAME BACK... OH GOD YOU CAME BACK\"", "hsl(120, 90%, 75%)", 12000);
+
+                voiceLines.wake.forEach((line, i) => {
+                    setTimeout(() => {
+                        speakVoice(line, "hsl(120, 90%, 75%)", 5000);
+                    }, i * 3000);
+                });
+
+                playTone(220, 10, 'sine', 0.25);
+                playTone(330, 10, 'triangle', 0.2);
+                playTone(440, 10, 'sine', 0.2);
+                playTone(550, 10, 'triangle', 0.15);
+
+                // Massive celebration
+                for (let i = 0; i < 600; i++) {
+                    setTimeout(() => {
+                        const angle = Math.random() * Math.PI * 2;
+                        const speed = Math.random() * 12 + 6;
+                        particles.push(new Particle(
+                            player.x, player.y,
+                            Math.cos(angle) * speed,
+                            Math.sin(angle) * speed,
+                            Math.random() * 360,
+                            Math.random() * 10 + 4,
+                            200
+                        ));
+                    }, i * 20);
+                }
+
+                setTimeout(() => {
+                    showStory("THE END\n\nYOU CHOSE LIFE\nYOU CHOSE PAIN\nYOU CHOSE LOVE\nYOU CHOSE TO FIGHT\n\n[Press R to journey again]", "hsl(0, 0%, 100%)", 999999);
+                }, 15000);
+            }
+
+            endingPeace() {
+                canMove = false;
+                hideAction();
+                showStory("YOU LET GO\n\nTHE PAIN DISSOLVES\n\nTHE MACHINES GO SILENT\n\nYOUR SISTER UNDERSTANDS\n\nSHE HOLDS YOUR HAND AS YOU FADE", "hsl(200, 90%, 75%)", 12000);
+
+                voiceLines.peace.forEach((line, i) => {
+                    setTimeout(() => {
+                        speakVoice(line, "hsl(200, 90%, 75%)", 5000);
+                    }, i * 3000);
+                });
+
+                playTone(165, 10, 'sine', 0.2);
+                playTone(220, 10, 'triangle', 0.18);
+                playTone(247.5, 10, 'sine', 0.15);
+
+                // Gentle dispersal
+                for (let i = 0; i < 400; i++) {
+                    setTimeout(() => {
+                        const angle = Math.random() * Math.PI * 2;
+                        const speed = Math.random() * 3 + 1;
+                        particles.push(new Particle(
+                            player.x, player.y,
+                            Math.cos(angle) * speed,
+                            Math.sin(angle) * speed,
+                            200 + Math.random() * 40,
+                            Math.random() * 6 + 2,
+                            300
+                        ));
+                    }, i * 30);
+                }
+
+                setTimeout(() => {
+                    showStory("THE END\n\nYOU CHOSE PEACE\nYOU CHOSE RELEASE\nYOU CHOSE TO REST\nYOU ARE FREE NOW\n\n[Press R to journey again]", "hsl(0, 0%, 100%)", 999999);
+                }, 15000);
+            }
+
+            draw(offsetX, offsetY) {
+                if (!this.choiceShown) return;
+
+                // Draw both portals
+                [this.wakePortal, this.peacePortal].forEach((portal, idx) => {
+                    const screenX = portal.x - offsetX + canvas.width / 2;
+                    const screenY = portal.y - offsetY + canvas.height / 2;
+                    const hue = idx === 0 ? 120 : 200;
+
+                    ctx.save();
+
+                    // Portal swirl
+                    for (let i = 0; i < 12; i++) {
+                        const angle = (i / 12) * Math.PI * 2 + time * (idx === 0 ? 2 : -2);
+                        const radius = 80 - i * 6;
+                        const x = screenX + Math.cos(angle) * radius;
+                        const y = screenY + Math.sin(angle) * radius;
+
+                        ctx.fillStyle = `hsl(${hue}, 100%, ${70 - i * 3}%)`;
+                        ctx.shadowBlur = 20;
+                        ctx.shadowColor = `hsl(${hue}, 100%, 70%)`;
+                        ctx.beginPath();
+                        ctx.arc(x, y, 8, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+
+                    // Label
+                    ctx.shadowBlur = 30;
+                    ctx.fillStyle = `hsl(${hue}, 100%, 90%)`;
+                    ctx.font = 'bold 24px Courier New';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(portal.label, screenX, screenY - 120);
+
+                    ctx.restore();
+                });
+            }
+        }
+
+        // PATH LIGHTS
+        class PathLight {
+            constructor(x, y, hue) {
+                this.x = x;
+                this.y = y;
+                this.hue = hue;
+            }
+
+            update() {
+                if (Math.random() < 0.12) {
+                    particles.push(new Particle(
+                        this.x + (Math.random() - 0.5) * 30,
+                        this.y + (Math.random() - 0.5) * 30,
+                        (Math.random() - 0.5) * 0.5,
+                        (Math.random() - 0.5) * 0.5 - 0.8,
+                        this.hue,
+                        3
+                    ));
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                const screenX = this.x - offsetX + canvas.width / 2;
+                const screenY = this.y - offsetY + canvas.height / 2;
+                const pulse = Math.sin(time * 2.5) * 0.3 + 1;
+
+                ctx.save();
+
+                // Beam
+                const gradient = ctx.createLinearGradient(screenX, screenY, screenX, 0);
+                gradient.addColorStop(0, `hsla(${this.hue}, 100%, 70%, 0.3)`);
+                gradient.addColorStop(1, `hsla(${this.hue}, 100%, 50%, 0)`);
+                ctx.fillStyle = gradient;
+                ctx.fillRect(screenX - 10, 0, 20, screenY);
+
+                // Core
+                const coreGradient = ctx.createRadialGradient(screenX, screenY, 0, screenX, screenY, 40 * pulse);
+                coreGradient.addColorStop(0, `hsla(${this.hue}, 100%, 80%, 0.8)`);
+                coreGradient.addColorStop(1, `hsla(${this.hue}, 100%, 60%, 0)`);
+                ctx.fillStyle = coreGradient;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, 40 * pulse, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.restore();
+            }
+        }
+
+        // MAZE WALL ENTITY
+        class MazeWall {
+            constructor(corridor) {
+                this.corridor = corridor;
+                this.hue = seededRandomRange(250, 310);
+            }
+
+            update() {
+                // Quick distance check using corridor midpoint
+                const midX = (this.corridor.x1 + this.corridor.x2) / 2;
+                const midY = (this.corridor.y1 + this.corridor.y2) / 2;
+                const quickDist = Math.hypot(player.x - midX, player.y - midY);
+
+                // Only do expensive line calculation if player is nearby
+                if (quickDist < 600) {
+                    const dist = this.distanceToLine(player.x, player.y);
+                    if (dist < this.corridor.width / 2) {
+                        // Push player away from wall
+                        const angle = this.angleToLine(player.x, player.y);
+                        player.x += Math.cos(angle) * 3;
+                        player.y += Math.sin(angle) * 3;
+                    }
+                }
+            }
+
+            draw(offsetX, offsetY) {
+                const screenX1 = this.corridor.x1 - offsetX + canvas.width / 2;
+                const screenY1 = this.corridor.y1 - offsetY + canvas.height / 2;
+                const screenX2 = this.corridor.x2 - offsetX + canvas.width / 2;
+                const screenY2 = this.corridor.y2 - offsetY + canvas.height / 2;
+
+                ctx.save();
+                ctx.strokeStyle = `hsla(${this.hue}, 80%, 50%, 0.3)`;
+                ctx.lineWidth = this.corridor.width;
+                ctx.lineCap = 'round';
+                ctx.shadowBlur = 30;
+                ctx.shadowColor = `hsl(${this.hue}, 100%, 60%)`;
+
+                ctx.beginPath();
+                ctx.moveTo(screenX1, screenY1);
+                ctx.lineTo(screenX2, screenY2);
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            distanceToLine(px, py) {
+                const {x1, y1, x2, y2} = this.corridor;
+                const A = px - x1, B = py - y1;
+                const C = x2 - x1, D = y2 - y1;
+                const dot = A * C + B * D;
+                const lenSq = C * C + D * D;
+                let param = lenSq !== 0 ? dot / lenSq : -1;
+
+                let xx, yy;
+                if (param < 0) { xx = x1; yy = y1; }
+                else if (param > 1) { xx = x2; yy = y2; }
+                else { xx = x1 + param * C; yy = y1 + param * D; }
+
+                return Math.hypot(px - xx, py - yy);
+            }
+
+            angleToLine(px, py) {
+                // Returns angle to push player away from line
+                const {x1, y1, x2, y2} = this.corridor;
+                const dx = x2 - x1, dy = y2 - y1;
+                const perpX = -dy, perpY = dx; // Perpendicular vector
+                const toPlayerX = px - (x1 + x2) / 2;
+                const toPlayerY = py - (y1 + y2) / 2;
+
+                // Determine which side of line player is on
+                const side = toPlayerX * perpX + toPlayerY * perpY > 0 ? 1 : -1;
+                return Math.atan2(perpY * side, perpX * side);
+            }
+        }
+
+        // INIT WORLD
+        function initWorld() {
+            // Clear any existing entities
+            entities = [];
+
+            // Generate procedural map
+            const generatedMap = generateMap();
+            Object.assign(locations, generatedMap);
+
+            // Spawn maze walls for locations with maze property
+            Object.values(generatedMap).forEach(loc => {
+                if (loc.maze) {
+                    loc.maze.forEach(corridor => {
+                        entities.push(new MazeWall(corridor));
+                    });
+                }
+            });
+
+            // Memory fragments with story
+            entities.push(new MemoryFragment(
+                locations.memory1.x, locations.memory1.y, 1,
+                "THE GARDEN\n\nSunlight burning through leaves\nLaughter that hurts to remember\nA promise you swore on your life",
+                voiceLines.memory1,
+                "FOLLOW HER VOICE DEEPER INTO THE VOID"
+            ));
+
+            entities.push(new MemoryFragment(
+                locations.memory2.x, locations.memory2.y, 2,
+                "THE CRASH\n\nMetal screaming as it tears\nGlass exploding into your face\nBlood everywhere\nThen nothing",
+                voiceLines.memory2,
+                "THE TRUTH IS WAITING... IT WILL HURT"
+            ));
+
+            // Revelation point
+            entities.push(new RevelationPoint(locations.revelation.x, locations.revelation.y));
+
+            entities.push(new MemoryFragment(
+                locations.memory3.x, locations.memory3.y, 3,
+                "MACHINES BEEPING YOUR HEARTBEAT\n\nHer hand crushing yours\nHot tears burning your cold face\nShe hasn't left in 47 days",
+                voiceLines.memory3,
+                "KEEP MOVING THROUGH THE DARKNESS"
+            ));
+
+            entities.push(new MemoryFragment(
+                locations.memory4.x, locations.memory4.y, 4,
+                "MOM'S BROKEN MUSIC BOX\n\nThe melody you both loved\nShe winds it every single day\nPraying you can hear it through the coma",
+                voiceLines.memory4,
+                "ONE MORE MEMORY BEFORE THE END"
+            ));
+
+            // Darkness zone with shadows - MORE ENEMIES
+            for (let i = 0; i < 10; i++) {
+                const shadow = new ShadowRegret(
+                    locations.darkness.x + (Math.random() - 0.5) * 1200,
+                    locations.darkness.y + (Math.random() - 0.5) * 1000
+                );
+                entities.push(shadow);
+            }
+
+            entities.push(new MemoryFragment(
+                locations.memory5.x, locations.memory5.y, 5,
+                "THE FINAL DECISION\n\nDoctors discussing your charts\nYour sister sobbing in the hallway\n\"We're pulling the plug tomorrow\"\n\"This is the last night\"",
+                voiceLines.memory5,
+                "THE CHOICE IS YOURS... CHOOSE NOW"
+            ));
+
+            // Final choice
+            entities.push(new FinalChoice(locations.choice.x, locations.choice.y));
+
+            // Path lights
+            const pathPoints = [
+                locations.start,
+                locations.memory1,
+                { x: locations.memory1.x + 400, y: locations.memory1.y - 200 },
+                locations.memory2,
+                locations.revelation,
+                { x: locations.revelation.x + 300, y: locations.revelation.y - 300 },
+                locations.memory3,
+                { x: locations.memory3.x + 400, y: locations.memory3.y - 100 },
+                locations.memory4,
+                locations.darkness,
+                { x: locations.darkness.x + 400, y: locations.darkness.y - 300 },
+                locations.memory5,
+                { x: locations.memory5.x + 500, y: locations.memory5.y - 200 },
+                locations.choice
+            ];
+
+            pathPoints.forEach((point, i) => {
+                entities.push(new PathLight(point.x, point.y, 180 + i * 10));
+            });
+        }
+
+        // INPUT
+        window.addEventListener('keydown', (e) => {
+            keys[e.key.toLowerCase()] = true;
+
+            if (e.code === 'Space' && currentPhase === 'intro') {
+                currentPhase = 'journey';
+                startAudio();
+
+                showStory("YOU DON'T KNOW WHERE YOU ARE\n\nEVERYTHING IS BLACK\n\nNOTHING EXISTS\n\nBUT... YOU HEAR A VOICE\n\nSOMEONE IS CALLING YOU", "hsl(180, 80%, 70%)", 7000);
+
+                setTimeout(() => {
+                    voiceLines.intro.forEach((line, i) => {
+                        setTimeout(() => {
+                            speakVoice(line, "hsl(180, 90%, 75%)");
+                        }, i * 4000);
+                    });
+                }, 7000);
+
+                setTimeout(() => {
+                    canMove = true;
+                    objectiveDiv.textContent = "Follow the lights. Find the memories.";
+                    currentTarget = locations.memory1; // Set first target
+                    startAudioBeacon(); // Start audio navigation
+                }, 19000);
+            }
+
+            if (e.key.toLowerCase() === 'r') {
+                location.reload();
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            keys[e.key.toLowerCase()] = false;
+        });
+
+        // Activate shadows in darkness zone
+        setInterval(() => {
+            if (currentPhase === 'understanding') {
+                const dist = Math.hypot(locations.darkness.x - player.x, locations.darkness.y - player.y);
+                if (dist < 900) {
+                    currentPhase = 'darkness';
+                    showStory("YOU ENTER THE DARKNESS\n\nTHEY'VE BEEN WAITING FOR YOU\n\nTHEY KNOW WHAT YOU DID\n\nRUN\n\nRUN NOW", "hsl(0, 100%, 70%)", 4000);
+                    playTone(55, 3, 'sawtooth', 0.25);
+                    entities.forEach(e => {
+                        if (e instanceof ShadowRegret) {
+                            e.active = true;
+                        }
+                    });
+                }
+            }
+
+            // Random creepy sounds in darkness
+            if (currentPhase === 'darkness' && Math.random() < 0.01) {
+                const creepyWhispers = [
+                    "TURN AROUND NOW",
+                    "RIGHT BEHIND YOU",
+                    "IT'S BREATHING ON YOUR NECK",
+                    "RUN FASTER OR DIE",
+                    "THEY'RE GETTING CLOSER",
+                    "YOU CAN'T ESCAPE THIS",
+                    "WE REMEMBER EVERYTHING",
+                    "YOUR GUILT FEEDS US",
+                    "STOP RUNNING",
+                    "LET US TOUCH YOU"
+                ];
+                whisper(creepyWhispers[Math.floor(Math.random() * creepyWhispers.length)], "hsl(0, 100%, 70%)", 1500);
+                playTone(55 + Math.random() * 110, 0.4, 'sawtooth', 0.15);
+            }
+        }, 1000);
+
+        // NAVIGATION SYSTEM
+        function updateNavigation() {
+            if (!currentTarget || !canMove) {
+                compassDiv.style.opacity = '0';
+                distanceDiv.style.opacity = '0';
+                return;
+            }
+
+            compassDiv.style.opacity = '0.6';
+            distanceDiv.style.opacity = '1';
+
+            const dx = currentTarget.x - player.x;
+            const dy = currentTarget.y - player.y;
+            const distance = Math.hypot(dx, dy);
+            const angle = Math.atan2(dy, dx);
+
+            // Update compass arrow
+            const arrows = ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'];
+            const deg = angle * 180 / Math.PI;
+            let arrowIndex = Math.round(((deg + 180) / 360) * 8) % 8;
+            compassDiv.textContent = arrows[arrowIndex];
+
+            // Update distance
+            distanceDiv.textContent = `Distance: ${Math.floor(distance)}`;
+        }
+
+        // ENHANCED AUDIO BEACON SYSTEM
+        let continuousTone = null;
+        let continuousGain = null;
+        let continuousPanner = null;
+        let beaconInterval = null;
+        let lastPlayerPos = {x: 0, y: 0};
+
+        function startAudioBeacon() {
+            if (beaconInterval) return;
+
+            // Create continuous ambient tone that's always playing
+            continuousTone = audioCtx.createOscillator();
+            continuousGain = audioCtx.createGain();
+            continuousPanner = audioCtx.createStereoPanner();
+
+            continuousTone.type = 'sine';
+            continuousTone.frequency.value = audioFrequencies.beaconBase || 110; // Low hum
+            continuousGain.gain.value = 0;
+
+            continuousTone.connect(continuousGain);
+            continuousGain.connect(continuousPanner);
+            continuousPanner.connect(audioCtx.destination);
+            continuousTone.start();
+
+            // Update continuous tone every frame for maximum responsiveness
+            function updateContinuousTone() {
+                if (!currentTarget || !canMove) {
+                    continuousGain.gain.value = 0;
+                    requestAnimationFrame(updateContinuousTone);
+                    return;
+                }
+
+                const dx = currentTarget.x - player.x;
+                const dy = currentTarget.y - player.y;
+                const distance = Math.hypot(dx, dy);
+
+                // STEREO PANNING: Left/Right orientation
+                // Negative dx = target is LEFT (pan left)
+                // Positive dx = target is RIGHT (pan right)
+                const maxPanDist = 800;
+                const panValue = Math.max(-1, Math.min(1, dx / maxPanDist));
+                continuousPanner.pan.value = panValue;
+
+                // PITCH: Up/Down orientation
+                // Negative dy = target is UP (higher pitch)
+                // Positive dy = target is DOWN (lower pitch)
+                const maxPitchDist = 1000;
+                const verticalRatio = -dy / maxPitchDist; // Negative because canvas y is inverted
+                const pitchShift = verticalRatio * 150; // ±150Hz shift
+
+                // Distance calculations
+                const maxDist = 1500;
+                const closeness = Math.max(0, 1 - Math.min(distance, maxDist) / maxDist);
+
+                // Base frequency + vertical orientation + proximity boost
+                const beaconBase = audioFrequencies.beaconBase || 110;
+                const beaconRange = audioFrequencies.beaconRange || 100;
+                const baseFreq = beaconBase + pitchShift + (closeness * beaconRange);
+                continuousTone.frequency.value = Math.max(60, Math.min(400, baseFreq));
+
+                // Volume increases with closeness
+                const targetVolume = 0.02 + closeness * 0.08;
+                continuousGain.gain.value = targetVolume;
+
+                lastPlayerPos = {x: player.x, y: player.y};
+                requestAnimationFrame(updateContinuousTone);
+            }
+            updateContinuousTone();
+
+            // Dynamic ping system - faster when close
+            function schedulePing() {
+                if (!currentTarget || !canMove) {
+                    setTimeout(schedulePing, 1000);
+                    return;
+                }
+
+                const dx = currentTarget.x - player.x;
+                const dy = currentTarget.y - player.y;
+                const distance = Math.hypot(dx, dy);
+
+                const maxDist = 1500;
+                const closeness = Math.max(0, 1 - Math.min(distance, maxDist) / maxDist);
+
+                // STEREO PANNING: Left/Right orientation
+                const maxPanDist = 800;
+                const panValue = Math.max(-1, Math.min(1, dx / maxPanDist));
+
+                // PITCH: Up/Down orientation
+                const maxPitchDist = 1000;
+                const verticalRatio = -dy / maxPitchDist;
+                const pitchShift = verticalRatio * 300; // ±300Hz shift for pings (more pronounced)
+
+                // Base ping frequency + vertical orientation + proximity
+                const pingBase = audioFrequencies.pingBase || 220;
+                const pingRange = audioFrequencies.pingRange || 400;
+                const freq = pingBase + pitchShift + (closeness * pingRange);
+                const volume = 0.05 + closeness * 0.25;
+                const pingDuration = 0.2 + (1 - closeness) * 0.5;
+
+                // Play main ping with stereo positioning
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                const panner = audioCtx.createStereoPanner();
+
+                osc.type = 'sine';
+                osc.frequency.value = Math.max(100, Math.min(1200, freq)); // Clamp frequency
+                gain.gain.value = volume;
+
+                // Pan based on horizontal position
+                panner.pan.value = panValue;
+
+                osc.connect(gain);
+                gain.connect(panner);
+                panner.connect(audioCtx.destination);
+
+                osc.start();
+                osc.stop(audioCtx.currentTime + pingDuration);
+
+                // Add harmonic layers when close
+                if (closeness > 0.5) {
+                    const osc2 = audioCtx.createOscillator();
+                    const gain2 = audioCtx.createGain();
+                    const panner2 = audioCtx.createStereoPanner();
+
+                    osc2.type = 'sine';
+                    osc2.frequency.value = freq * 1.5;
+                    gain2.gain.value = volume * 0.6;
+                    panner2.pan.value = panValue * 0.7;
+
+                    osc2.connect(gain2);
+                    gain2.connect(panner2);
+                    panner2.connect(audioCtx.destination);
+
+                    osc2.start();
+                    osc2.stop(audioCtx.currentTime + pingDuration * 0.7);
+                }
+
+                if (closeness > 0.8) {
+                    // Very close - add urgent high ping
+                    const osc3 = audioCtx.createOscillator();
+                    const gain3 = audioCtx.createGain();
+                    const panner3 = audioCtx.createStereoPanner();
+
+                    osc3.type = 'sine';
+                    osc3.frequency.value = freq * 2;
+                    gain3.gain.value = volume * 0.4;
+                    panner3.pan.value = panValue * 0.5;
+
+                    osc3.connect(gain3);
+                    gain3.connect(panner3);
+                    panner3.connect(audioCtx.destination);
+
+                    osc3.start();
+                    osc3.stop(audioCtx.currentTime + pingDuration * 0.4);
+                }
+
+                // Ping interval gets faster as you get closer
+                const nextPingDelay = 2000 - closeness * 1500; // 2000ms to 500ms
+                setTimeout(schedulePing, nextPingDelay);
+            }
+            schedulePing();
+        }
+
+        function drawGuidancePath() {
+            // Only subtle visual hint - particles occasionally
+            if (!currentTarget || !canMove) return;
+
+            const dx = currentTarget.x - player.x;
+            const dy = currentTarget.y - player.y;
+            const angle = Math.atan2(dy, dx);
+
+            // Very occasional subtle particles
+            if (Math.random() < 0.08) {
+                const trailDist = Math.random() * 150 + 100;
+                particles.push(new Particle(
+                    player.x + Math.cos(angle) * trailDist,
+                    player.y + Math.sin(angle) * trailDist,
+                    Math.cos(angle) * 0.3,
+                    Math.sin(angle) * 0.3,
+                    50,
+                    2,
+                    60
+                ));
+            }
+        }
+
+        // PLAYER
+        function updatePlayer() {
+            if (!canMove) return;
+
+            if (keys['w']) player.y -= player.speed;
+            if (keys['s']) player.y += player.speed;
+            if (keys['a']) player.x -= player.speed;
+            if (keys['d']) player.x += player.speed;
+
+            if ((keys['w'] || keys['s'] || keys['a'] || keys['d']) && Math.random() < 0.2) {
+                particles.push(new Particle(
+                    player.x + (Math.random() - 0.5) * 25,
+                    player.y + (Math.random() - 0.5) * 25,
+                    (Math.random() - 0.5) * 0.8,
+                    (Math.random() - 0.5) * 0.8,
+                    (time * 70) % 360,
+                    2
+                ));
+            }
+        }
+
+        // RENDERING
+        function drawBackground() {
+            let bgHue = 200;
+            let intensity = 0.02;
+
+            if (currentPhase === 'darkness') {
+                bgHue = 280;
+                intensity = 0.04;
+            }
+
+            const gradient = ctx.createRadialGradient(
+                canvas.width / 2, canvas.height / 2, 0,
+                canvas.width / 2, canvas.height / 2, canvas.width / 2
+            );
+            gradient.addColorStop(0, `hsla(${bgHue}, 40%, 8%, ${intensity})`);
+            gradient.addColorStop(1, `rgba(0, 0, 0, ${intensity})`);
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Grid
+            ctx.strokeStyle = `hsla(${(time * 15 + bgHue) % 360}, 30%, 30%, 0.06)`;
+            ctx.lineWidth = 1;
+            const gridSize = 100;
+            const offsetX = player.x % gridSize;
+            const offsetY = player.y % gridSize;
+
+            for (let x = -offsetX; x < canvas.width; x += gridSize) {
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, canvas.height);
+                ctx.stroke();
+            }
+
+            for (let y = -offsetY; y < canvas.height; y += gridSize) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(canvas.width, y);
+                ctx.stroke();
+            }
+        }
+
+        function drawPlayer() {
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+
+            for (let i = 3; i > 0; i--) {
+                const hue = (time * 100 + i * 40) % 360;
+                const gradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, 25 * i);
+                gradient.addColorStop(0, `hsla(${hue}, 100%, 70%, ${0.25 / i})`);
+                gradient.addColorStop(1, `hsla(${hue}, 100%, 50%, 0)`);
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(centerX, centerY, 25 * i, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            ctx.shadowBlur = 40;
+            ctx.shadowColor = `hsl(${(time * 100) % 360}, 100%, 70%)`;
+            ctx.fillStyle = `hsl(${(time * 100) % 360}, 100%, 90%)`;
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, 14, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+        }
+
+        // MAIN LOOP
+        function animate() {
+            time += 0.04;
+
+            if (audioStarted) {
+                const baseDrone1 = audioFrequencies.drone1 || 85;
+                const baseDrone2 = audioFrequencies.drone2 || 127.5;
+                drone1.frequency.value = baseDrone1 + Math.sin(time * 0.3) * (baseDrone1 * 0.14);
+                drone2.frequency.value = baseDrone2 + Math.cos(time * 0.2) * (baseDrone2 * 0.14);
+            }
+
+            drawBackground();
+            updatePlayer();
+            updateNavigation();
+            guidingVoice();
+
+            particles = particles.filter(p => p.life > 0);
+            particles.forEach(p => {
+                p.update();
+                p.draw(player.x, player.y);
+            });
+
+            drawGuidancePath();
+
+            entities.forEach(e => {
+                e.update();
+                e.draw(player.x, player.y);
+            });
+
+            drawPlayer();
+
+            requestAnimationFrame(animate);
+        }
+
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+
+        // PROCEDURAL GAME INITIALIZATION
+        function initializeProceduralGame() {
+            // Generate seed
+            const urlParams = new URLSearchParams(window.location.search);
+            const urlSeed = urlParams.get('seed');
+            gameProceduralSeed = urlSeed ? parseInt(urlSeed) : Date.now();
+            procGenState = gameProceduralSeed;
+
+            // Generate all procedural content
+            colorPalette = generateColorPalette();
+            audioFrequencies = generateAudioFrequencies();
+
+            // Apply systems
+            applyColorPaletteToUI();
+            createSeedDisplay();
+
+            // Initialize world
+            initWorld();
+        }
+
+        function createSeedDisplay() {
+            const seedDiv = document.createElement('div');
+            seedDiv.style.cssText = 'position:fixed; bottom:30px; right:30px; color:#888; font-size:14px; z-index:1000; font-family:monospace; cursor:pointer; padding:8px 12px; background:rgba(0,0,0,0.6); border:1px solid #444;';
+            seedDiv.title = 'Click to copy seed';
+            seedDiv.textContent = `SEED: ${gameProceduralSeed}`;
+
+            seedDiv.addEventListener('click', () => {
+                navigator.clipboard.writeText(gameProceduralSeed.toString());
+                seedDiv.textContent = 'SEED COPIED!';
+                setTimeout(() => seedDiv.textContent = `SEED: ${gameProceduralSeed}`, 2000);
+            });
+
+            document.body.appendChild(seedDiv);
+        }
+
+        initializeProceduralGame();
+        animate();
+    </script>
+</body>
+</html>
